@@ -1,0 +1,172 @@
+import { openBets, type Bet, type Market, type Vault } from 'brake-sdk'
+import { useEffect, useState } from 'react'
+import { buyOutcome, collect, sellOutcome } from '@/chain/actions'
+import { useCluster } from '@/chain/cluster'
+import { previewStake } from '@/chain/preview'
+import type { Signer } from '@/chain/send'
+import type { Snapshot } from '@/chain/snapshot'
+import type { Account } from '@/chain/useAccount'
+import { cents, parseAmount, span, toNumber, usd } from '@/lib/format'
+import { Button } from '@/ui/Button'
+import { Field } from '@/ui/Field'
+import { Refusal } from '@/ui/Refusal'
+import { Roll } from '@/ui/Roll'
+import { Answer } from './Answer'
+import type { Considered } from './Ticket'
+import { useOrder } from './useOrder'
+
+const SHOWN = 8
+
+function ending(market: Market, now: number): string {
+  if (market.resolved) return `Resolved ${market.winner}`
+  if (market.end <= now) return 'Ended, not yet resolved'
+  return `Ends in ${span(market.end - now)}`
+}
+
+interface RowProps {
+  market: Market
+  bet: Bet | undefined
+  now: number
+  busy: boolean
+  /** Null when there is no account to trade from. */
+  vault: Vault | null
+  stake: bigint | null
+  run: ReturnType<typeof useOrder>['run']
+}
+
+function Row({ market, bet, now, busy, vault, stake, run }: RowProps) {
+  const trading = !market.resolved && market.end > now
+  const canBuy = trading && vault !== null && stake !== null
+  return (
+    <li className="rule grid grid-cols-2 items-center gap-x-6 gap-y-4 py-5 lg:grid-cols-[minmax(0,1.6fr)_5.5rem_5.5rem_minmax(0,1fr)_17.5rem]">
+      <div className="col-span-2 min-w-0 lg:col-span-1">
+        <p className="text-[1.0625rem] leading-snug">{market.name}</p>
+        <p className="label mt-1.5">{ending(market, now)}</p>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <span className="label">Yes</span>
+        <Roll className="num text-[0.9375rem]" value={cents(market.yesPrice)} />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <span className="label">No</span>
+        <Roll className="num text-[0.9375rem]" value={cents(market.noPrice)} />
+      </div>
+      <div className="col-span-2 flex flex-col gap-1.5 lg:col-span-1">
+        <span className="label">Held</span>
+        <span className="num text-[0.9375rem]">
+          {bet ? `${usd(bet.cost)} staked on ${[bet.yes > 0n && `${toNumber(bet.yes).toFixed(2)} yes`, bet.no > 0n && `${toNumber(bet.no).toFixed(2)} no`].filter(Boolean).join(', ')}` : '-'}
+        </span>
+      </div>
+      <div className="col-span-2 flex flex-wrap gap-2 lg:col-span-1 lg:justify-end">
+        {trading && (
+          <>
+            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={!canBuy} busy={busy} onClick={() => void run(buyOutcome(vault!, market, true, stake!))}>
+              Buy yes
+            </Button>
+            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={!canBuy} busy={busy} onClick={() => void run(buyOutcome(vault!, market, false, stake!))}>
+              Buy no
+            </Button>
+          </>
+        )}
+        {trading && vault && bet && bet.yes > 0n && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(sellOutcome(vault, market, true, bet.yes))}>
+            Sell yes
+          </Button>
+        )}
+        {trading && vault && bet && bet.no > 0n && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(sellOutcome(vault, market, false, bet.no))}>
+            Sell no
+          </Button>
+        )}
+        {market.resolved && vault && bet && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(collect(vault, market))}>
+            Collect
+          </Button>
+        )}
+      </div>
+    </li>
+  )
+}
+
+interface MarketsProps {
+  account: Account
+  signer: Signer | null
+  snapshot: Snapshot | null
+  now: number
+  onConsider(considered: Considered | null): void
+}
+
+/** Prediction markets on the pm-AMM. A stake counts against the limit in full, like collateral. */
+export function Markets({ account, signer, snapshot, now, onConsider }: MarketsProps) {
+  const { cluster } = useCluster()
+  const [text, setText] = useState('')
+  const order = useOrder(account, signer)
+  const vault = snapshot?.vault ?? null
+  const stake = parseAmount(text)
+  const refusal = snapshot && stake !== null ? previewStake(snapshot, stake) : null
+  const amount = stake === null ? 0 : toNumber(stake)
+  const room = snapshot?.view?.room ?? 0n
+
+  useEffect(() => {
+    const detail = refusal?.name === 'OverLimit' ? `${usd(stake!)} asked, ${usd(room)} of room` : undefined
+    onConsider(amount > 0 ? { amount, refusal: refusal && { ...refusal, detail, verdict: 'Would be refused' } } : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [amount, refusal?.name, room, onConsider])
+
+  const bets = vault ? openBets(vault) : []
+  const shown = account.markets.slice(0, SHOWN)
+
+  return (
+    <section aria-labelledby="markets">
+      <div className="cols items-end gap-y-6 pb-5">
+        <div className="col-span-12 lg:col-span-7">
+          <h2 id="markets" className="label">
+            Prediction markets
+          </h2>
+          <p className="mt-3 max-w-[34rem] text-[0.9375rem] leading-snug text-bone-2">
+            Read from the pm-AMM program on {cluster.name}. A stake counts against the weekly limit in full. Selling is never blocked.
+          </p>
+        </div>
+        {vault && (
+          <div className="col-span-12 sm:col-span-6 lg:col-span-3 lg:col-start-10">
+            <Field
+              label="Stake per buy"
+              unit="USDC"
+              value={text}
+              onChange={(next) => {
+                setText(next)
+                order.clear()
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="rule flex flex-col gap-3 py-4 empty:hidden">
+        {!order.refused && refusal && <Refusal verdict="Would be refused" by="Brake" name={refusal.name} code={refusal.code} message={refusal.message} />}
+        <Answer order={order}>Nothing moved and no fee was paid.</Answer>
+      </div>
+
+      <ul>
+        {shown.map((market) => (
+          <Row
+            key={market.address.toBase58()}
+            market={market}
+            now={now}
+            vault={vault}
+            stake={stake}
+            busy={order.busy}
+            run={order.run}
+            bet={bets.find((bet) => bet.market.equals(market.address))}
+          />
+        ))}
+        {shown.length === 0 && (
+          <li className="rule py-5 text-[0.9375rem] text-bone-2">
+            No markets on {cluster.name} yet.{cluster.keeper ? ' Create three with pnpm local markets seed.' : ''}
+          </li>
+        )}
+      </ul>
+      {account.markets.length > SHOWN && <p className="rule pt-4 text-sm text-bone-2">{account.markets.length - SHOWN} more markets are not shown.</p>}
+    </section>
+  )
+}

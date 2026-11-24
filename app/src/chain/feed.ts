@@ -1,0 +1,135 @@
+import type { PublicKey } from '@solana/web3.js'
+import { LEVERAGE_ONE, locatePosition, openBets, type Market, type Vault } from 'brake-sdk'
+import { span, usd } from '@/lib/format'
+import type { Snapshot } from './snapshot'
+
+export type Tone = 'plain' | 'risk' | 'signal'
+
+export interface Entry {
+  id: string
+  at: number
+  tone: Tone
+  text: string
+}
+
+const KEPT = 60
+
+const stored = (vault: string) => `brake.feed.${vault}`
+
+export function loadFeed(vault: string): Entry[] {
+  try {
+    return JSON.parse(localStorage.getItem(stored(vault)) ?? '[]') as Entry[]
+  } catch {
+    return []
+  }
+}
+
+export function saveFeed(vault: string, entries: Entry[]) {
+  localStorage.setItem(stored(vault), JSON.stringify(entries.slice(0, KEPT)))
+}
+
+function sideOf(vault: Vault, slot: number): string {
+  return locatePosition(vault.authority, vault.perps[slot].position)?.side ?? 'position'
+}
+
+const times = (bps: number) => `${bps / LEVERAGE_ONE}x`
+
+/**
+ * What changed between two reads of the same account, as sentences. The
+ * account is the only source: nothing here is remembered from what was sent.
+ * `markets` is only there to put a name to the market a stake is on.
+ */
+export function diff(before: Snapshot, after: Snapshot, markets: Market[] = []): Entry[] {
+  const listed = (address: PublicKey) => markets.find((market) => market.address.equals(address))
+  const said: Omit<Entry, 'id' | 'at'>[] = []
+  const say = (text: string, tone: Tone = 'plain') => said.push({ text, tone })
+  const was = before.vault
+  const now = after.vault
+  if (!now || !after.view) return []
+
+  if (!was || !before.view) {
+    say(`Account opened. It may lose ${usd(now.rules.weeklyLoss)} in any seven days, at up to ${times(now.rules.maxLeverageBps)}.`)
+  } else {
+    const lostMore = after.view.lost - before.view.lost
+    const requested = was.pending.kind === 'none' && now.pending.kind !== 'none'
+    const answered = was.pending.kind !== 'none' && now.pending.kind === 'none'
+    const quiet = !requested && !answered && now.atRisk === was.atRisk && lostMore === 0n
+
+    if (quiet && after.balance > before.balance) say(`${usd(after.balance - before.balance)} deposited.`)
+    if (quiet && after.balance < before.balance) say(`${usd(before.balance - after.balance)} withdrawn.`)
+
+    if (requested && now.pending.kind === 'open') {
+      say(`Asked Jupiter to open a ${sideOf(now, now.pending.slot)} on ${usd(now.pending.amount)}. That much room is taken now.`, 'risk')
+    }
+    if (requested && now.pending.kind === 'close') say(`Asked Jupiter to close the ${sideOf(now, now.pending.slot)}.`)
+
+    if (answered && was.pending.kind === 'open') {
+      const slot = was.pending.slot
+      const filled = now.perps[slot].cost >= was.perps[slot].cost
+      if (filled) say(`Filled. ${usd(now.perps[slot].cost)} is at risk in the ${sideOf(was, slot)}.`, 'risk')
+      else say(`Handed back unfilled. ${usd(was.pending.amount)} returned and its room with it.`)
+    }
+    if (answered && was.pending.kind === 'close') {
+      const slot = was.pending.slot
+      const cost = was.perps[slot].cost
+      if (now.perps[slot].cost >= cost) say('Close handed back unfilled. The position is still open.')
+      else if (lostMore > 0n) say(`Closed. ${usd(cost - (lostMore > cost ? cost : lostMore))} came back of ${usd(cost)}; ${usd(lostMore)} is booked as lost.`)
+      else say(`Closed. All ${usd(cost)} came back; nothing is booked as lost.`)
+    }
+
+    const closing = answered && was.pending.kind === 'close'
+    if (lostMore > 0n && !closing && openBets(was).length === openBets(now).length) say(`Liquidated. ${usd(lostMore)} is lost.`, 'signal')
+
+    if (now.lockedUntil > was.lockedUntil) {
+      say(`Locked for ${span(now.lockedUntil - after.now)}. New trades are refused; closing still works.`, 'signal')
+    }
+
+    const limitNow = after.view.rules.weeklyLoss
+    const limitWas = before.view.rules.weeklyLoss
+    const capNow = after.view.rules.maxLeverageBps
+    const capWas = before.view.rules.maxLeverageBps
+    if (limitNow < limitWas) say(`Limit tightened to ${usd(limitNow)}. In force at once.`)
+    if (limitNow > limitWas) say(`Limit is now ${usd(limitNow)}. The wait is over.`)
+    if (capNow < capWas) say(`Leverage cap tightened to ${times(capNow)}. In force at once.`)
+    if (capNow > capWas) say(`Leverage cap is now ${times(capNow)}. The wait is over.`)
+    if (after.view.queued && now.queuedAt !== was.queuedAt) {
+      const { weeklyLoss, maxLeverageBps } = after.view.queued
+      say(`Asked to loosen to ${usd(weeklyLoss)} at ${times(maxLeverageBps)}. In force in ${span(after.view.queuedSeconds ?? 0)}.`)
+    }
+
+    if (before.view.queued && !after.view.queued && limitNow === limitWas && capNow === capWas) {
+      say('Queued change dropped. The rules stay as they are.')
+    }
+
+    if (!now.trader.equals(was.trader)) {
+      say(now.trader.equals(now.owner) ? 'Second key removed.' : 'Second key set. It can trade perps and nothing else.')
+    }
+
+    for (const bet of openBets(now)) {
+      const prior = was.bets[bet.slot]
+      if (!prior.market.equals(bet.market) || bet.cost > prior.cost) {
+        const same = prior.market.equals(bet.market)
+        const added = same ? bet.cost - prior.cost : bet.cost
+        const side = bet.yes > (same ? prior.yes : 0n) ? 'yes' : 'no'
+        const name = listed(bet.market)?.name
+        say(`${usd(added)} staked on ${side}${name ? `: ${name}` : ', in a market that is no longer listed'}.`, 'risk')
+      }
+    }
+    for (const bet of openBets(was)) {
+      const next = now.bets[bet.slot]
+      if (next.market.equals(bet.market) && next.cost >= bet.cost) continue
+      const back = bet.cost - (next.market.equals(bet.market) ? next.cost : 0n)
+      const market = listed(bet.market)
+      const name = market?.name ?? 'A market that is no longer listed'
+      if (market?.resolved) {
+        const paid = after.balance > before.balance ? after.balance - before.balance : 0n
+        const ending = lostMore > 0n ? `${usd(lostMore)} of the ${usd(bet.cost)} stake is booked as lost.` : `The ${usd(bet.cost)} stake is free again.`
+        say(`${name}: resolved ${market.winner ?? 'with no winner'}. ${usd(paid)} collected. ${ending}`, lostMore > 0n ? 'signal' : 'plain')
+      } else {
+        say(`${name}: sold. ${lostMore > 0n ? `${usd(lostMore)} of the stake is booked as lost.` : `${usd(back)} of stake is free again.`}`)
+      }
+    }
+  }
+
+  return said.map((entry, i) => ({ ...entry, at: after.now, id: `${after.now}-${i}-${entry.text.length}` }))
+}

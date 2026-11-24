@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ground: #0d0e0f;
+  --color-ground-2: #141617;
+  --color-bone: #e8e3d6;
+  --color-bone-2: #a9a59a;
+  --color-bone-3: #7c7970;
+  --color-line: rgba(232, 227, 214, 0.14);
+  --color-line-2: rgba(232, 227, 214, 0.3);
+  --color-signal: #ff4a1c;
+  --color-risk: #8db3c7;
+
+  --font-display: "Funnel Display Variable", "Arial Narrow", sans-serif;
+  --font-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
+  --font-mono: "Martian Mono Variable", ui-monospace, monospace;
+
+  --ease-brake: cubic-bezier(0.08, 0.92, 0.12, 1);
+
+  --breakpoint-xs: 26rem;
+}
+
+:root {
+  --gutter: clamp(1rem, 4vw, 3.5rem);
+}
+
+html {
+  background: var(--color-ground);
+  color: var(--color-bone);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-x: hidden;
+}
+
+::selection {
+  background: var(--color-bone);
+  color: var(--color-ground);
+}
+
+/* in the base layer so a field can replace the ring with its own hairline */
+@layer base {
+  :focus-visible {
+    outline: 1px solid var(--color-bone);
+    outline-offset: 3px;
+  }
+}
+
+input::-webkit-outer-spin-button,
+input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+@layer components {
+  .page {
+    width: 100%;
+    max-width: 100rem;
+    margin-inline: auto;
+    padding-inline: var(--gutter);
+  }
+
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    column-gap: clamp(0.75rem, 2vw, 2rem);
+  }
+
+  .display {
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: -0.045em;
+    line-height: 0.9;
+    text-wrap: balance;
+  }
+
+  .num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-stretch: 75%;
+    letter-spacing: -0.02em;
+  }
+
+  .label {
+    font-family: var(--font-mono);
+    font-stretch: 87.5%;
+    font-size: 0.6875rem;
+    line-height: 1.2;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--color-bone-2);
+  }
+
+  .rule {
+    border-top: 1px solid var(--color-line);
+  }
+
+  .roll {
+    display: inline-flex;
+    line-height: 1.1;
+    white-space: pre;
+  }
+
+  .roll-digit {
+    display: inline-block;
+    height: 1.1em;
+    overflow: hidden;
+  }
+
+  .roll-strip {
+    display: flex;
+    flex-direction: column;
+    transition: transform 380ms var(--ease-brake);
+  }
+
+  .roll-strip > span {
+    height: 1.1em;
+  }
+
+  .strip-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-2) transparent;
+  }
+
+  .hatch-risk {
+    background-image: repeating-linear-gradient(135deg, var(--color-risk) 0 1.5px, transparent 1.5px 6px);
+  }
+}
+
+/* lengths that travel to their new value: with reduced motion they are simply there */
+@media (prefers-reduced-motion: reduce) {
+  .roll-strip,
+  .braked {
+    transition: none !important;
+  }
+}
