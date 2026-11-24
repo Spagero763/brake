@@ -1,0 +1,20 @@
+{
+  "name": "brake",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:program": "anchor build --ignore-keys && pnpm idl",
+    "idl": "cp target/idl/brake.json sdk/src/idl/brake.json",
+    "test": "cargo test",
+    "fixtures": "scripts/fetch-jupiter-fixtures.sh && scripts/fetch-predict-fixtures.sh",
+    "validator": "scripts/local-validator.sh",
+    "keeper": "pnpm --filter keeper start",
+    "local": "pnpm --filter keeper cli",
+    "e2e": "pnpm --filter keeper e2e",
+    "test:replay": "pnpm --filter keeper test:replay",
+    "typecheck": "pnpm --filter keeper typecheck"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

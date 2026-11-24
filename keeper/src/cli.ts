@@ -1,0 +1,57 @@
+import { keeper, type MarketSummary, type PriceStatus } from './client'
+
+const USAGE = `commands, all against the running keeper:
+  status
+  price                               show the local SOL and USDC prices
+  price set <usd>                     pin SOL at a price
+  price shock <percent>               move SOL by a percentage and pin it there
+  price live                          follow mainnet again
+  faucet <wallet> [sol] [usdc]        defaults: 2 SOL, 1000 USDC
+  markets                             list prediction markets
+  markets seed                        create and seed three markets
+  markets resolve <market> <yes|no>   name the outcome once trading has ended`
+
+function showPrice(price: PriceStatus) {
+  console.log(`SOL $${price.sol.toFixed(4)}  USDC $${price.usdc.toFixed(4)}  (${price.mode})`)
+}
+
+function showMarkets(markets: MarketSummary[]) {
+  if (markets.length === 0) console.log('no markets; create some with: markets seed')
+  for (const m of markets) {
+    const state = m.resolved ? `resolved ${m.winner}` : `yes ${(m.yesPrice * 100).toFixed(1)}%  ends ${new Date(m.end * 1000).toISOString()}`
+    console.log(`${m.address}  ${m.name}  ${state}`)
+  }
+}
+
+async function main() {
+  const [command, ...args] = process.argv.slice(2)
+  switch (command) {
+    case 'status':
+      return console.log(await keeper('GET', '/status'))
+    case 'price': {
+      const [action, value] = args
+      if (!action) return showPrice((await keeper<{ price: PriceStatus }>('GET', '/status')).price)
+      if (action === 'live') return showPrice(await keeper('POST', '/price', { live: true }))
+      if (action === 'set' || action === 'shock') return showPrice(await keeper('POST', '/price', { [action]: Number(value) }))
+      break
+    }
+    case 'faucet': {
+      const [wallet, sol, usdc] = args
+      if (!wallet) break
+      return console.log(await keeper('POST', '/faucet', { wallet, sol: sol ? Number(sol) : undefined, usdc: usdc ? Number(usdc) : undefined }))
+    }
+    case 'markets': {
+      const [action, market, winner] = args
+      if (!action) return showMarkets(await keeper('GET', '/markets'))
+      if (action === 'seed') return showMarkets(await keeper('POST', '/markets', {}))
+      if (action === 'resolve' && market) return showMarkets([await keeper('POST', '/markets/resolve', { market, winner })])
+      break
+    }
+  }
+  console.log(USAGE)
+}
+
+main().catch((e) => {
+  console.error((e as Error).message)
+  process.exit(1)
+})

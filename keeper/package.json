@@ -1,0 +1,22 @@
+{
+  "name": "keeper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/keeper.ts",
+    "cli": "tsx src/cli.ts",
+    "e2e": "tsx src/e2e.ts",
+    "test:replay": "tsx ../sdk/src/replay.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "brake-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "tsx": "^4.20.0",
+    "typescript": "~7.0.2"
+  }
+}
