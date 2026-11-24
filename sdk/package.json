@@ -1,0 +1,22 @@
+{
+  "name": "brake-sdk",
+  "version": "0.1.0",
+  "description": "Client for the Brake trading account program on Solana",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./idl": "./src/idl/brake.json",
+    "./replay": "./src/replay.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "buffer": "^6.0.3"
+  }
+}
