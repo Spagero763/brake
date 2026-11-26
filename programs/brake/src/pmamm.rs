@@ -1,5 +1,5 @@
-//! The pm-AMM prediction market: buying and selling outcome tokens, and
-//! collecting on a resolved market.
+//! The pm-AMM prediction market: buying and selling outcome tokens, handing
+//! pairs back, and collecting on a resolved market.
 
 use anchor_lang::{
     prelude::*,
@@ -13,15 +13,14 @@ pub const ID: Pubkey = pubkey!("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
 
 const SWAP: [u8; 8] = [248, 198, 158, 145, 225, 117, 135, 200];
 const CLAIM_WINNINGS: [u8; 8] = [161, 215, 24, 59, 14, 236, 242, 221];
+const REDEEM_PAIR: [u8; 8] = [157, 102, 125, 192, 31, 48, 165, 114];
 
-const MARKET_END: usize = 184;
 const MARKET_RESOLVED: usize = 312;
 const MARKET_WINNER: usize = 313;
 const MARKET_LEN: usize = 314;
 const YES_WON: u8 = 1;
 
 pub struct Market {
-    pub end: i64,
     pub resolved: bool,
     pub yes_won: bool,
 }
@@ -30,10 +29,7 @@ pub fn read_market(account: &AccountInfo) -> Result<Market> {
     require!(account.owner == &ID, crate::error::BrakeError::WrongAccount);
     let data = account.try_borrow_data()?;
     require!(data.len() >= MARKET_LEN, crate::error::BrakeError::WrongAccount);
-    let mut end = [0u8; 8];
-    end.copy_from_slice(&data[MARKET_END..MARKET_END + 8]);
     Ok(Market {
-        end: i64::from_le_bytes(end),
         resolved: data[MARKET_RESOLVED] != 0,
         yes_won: data[MARKET_WINNER] == YES_WON,
     })
@@ -108,10 +104,20 @@ pub fn swap<'info>(
 /// Burns everything held on both sides of a resolved market, pays one unit of
 /// collateral per winning token and closes both outcome accounts.
 pub fn claim_winnings(accounts: &MarketAccounts, signer: &[&[u8]]) -> Result<()> {
-    let mut data = Vec::with_capacity(16);
-    data.extend_from_slice(&CLAIM_WINNINGS);
     // the program ignores the amount
-    data.extend_from_slice(&0u64.to_le_bytes());
+    burn_for_collateral(accounts, CLAIM_WINNINGS, 0, signer)
+}
+
+/// Burns `pairs` YES and as many NO and pays one unit of collateral per pair.
+/// The market takes this in any state: trading, ended or resolved.
+pub fn redeem_pair(accounts: &MarketAccounts, pairs: u64, signer: &[&[u8]]) -> Result<()> {
+    burn_for_collateral(accounts, REDEEM_PAIR, pairs, signer)
+}
+
+fn burn_for_collateral(accounts: &MarketAccounts, discriminator: [u8; 8], amount: u64, signer: &[&[u8]]) -> Result<()> {
+    let mut data = Vec::with_capacity(16);
+    data.extend_from_slice(&discriminator);
+    data.extend_from_slice(&amount.to_le_bytes());
     let metas = vec![
         AccountMeta::new(accounts.signer.key(), true),
         AccountMeta::new_readonly(accounts.market.key(), false),

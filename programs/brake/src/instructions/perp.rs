@@ -64,7 +64,7 @@ pub struct PerpRequest<'info> {
     pub custody: UncheckedAccount<'info>,
     /// CHECK: checked by Jupiter
     pub collateral_custody: UncheckedAccount<'info>,
-    /// CHECK: matched against the custody when a close is valued
+    /// CHECK: matched against the custody when the price is read
     pub oracle: UncheckedAccount<'info>,
     /// CHECK: checked by Jupiter
     pub event_authority: UncheckedAccount<'info>,
@@ -150,6 +150,7 @@ pub fn handle_perp_open<'info>(ctx: Context<'info, PerpRequest<'info>>, args: Pe
         emit!(a.settled());
         return Ok(());
     }
+    require!(a.vault.pending.kind == PENDING_NONE, BrakeError::RequestPending);
     a.vault.check_open(now, args.collateral)?;
 
     let position = jupiter::position_address(&authority, a.pool.key, a.custody.key, a.collateral_custody.key, args.side);
@@ -158,11 +159,13 @@ pub fn handle_perp_open<'info>(ctx: Context<'info, PerpRequest<'info>>, args: Pe
     require_keys_eq!(a.request.key(), request, BrakeError::WrongAccount);
 
     let slot = a.vault.slot_of(&position).or(a.vault.free_slot()).ok_or(BrakeError::NoFreeSlot)?;
-    let size = jupiter::read_position(&a.position, &authority)?
-        .size_usd
-        .checked_add(args.size_usd)
-        .ok_or(BrakeError::Overflow)?;
-    a.vault.check_leverage(slot, size, args.collateral)?;
+    let held = jupiter::read_position(&a.position, &authority)?;
+    let market = jupiter::read_market(&a.custody, &a.oracle, now)?;
+    require!(market.fillable(args.side == jupiter::LONG, args.price_slippage), BrakeError::SlippageTooTight);
+
+    let size = held.size_usd.checked_add(args.size_usd).ok_or(BrakeError::Overflow)?;
+    let value = position_value(args.side == jupiter::LONG, held.price, held.size_usd, held.collateral_usd, market.price);
+    a.vault.check_leverage(slot, size, value, args.collateral, market.open_fee(args.size_usd))?;
 
     a.ensure_float()?;
     let vault_key = a.vault.key();
@@ -232,15 +235,18 @@ pub fn handle_perp_close<'info>(ctx: Context<'info, PerpRequest<'info>>, args: P
     require_keys_eq!(a.request.key(), request, BrakeError::WrongAccount);
 
     let held = jupiter::read_position(&a.position, &authority)?;
-    let market = jupiter::read_market(&a.custody, &a.oracle, now)?;
-    let cap = proceeds_cap(
-        held.side == jupiter::LONG,
-        held.price,
-        held.size_usd,
-        held.collateral_usd,
-        market.price,
-        market.close_fee_bps,
-    );
+    let long = held.side == jupiter::LONG;
+    let priced = jupiter::read_market(&a.custody, &a.oracle, now)
+        .and_then(|market| Ok((market, jupiter::borrow_fee(&a.collateral_custody, &held)?)));
+    // with no price to read the close still goes out, unbounded, and the books count nothing coming back
+    let cap = match priced {
+        Ok((market, owed)) => {
+            require!(market.fillable(!long, args.price_slippage), BrakeError::SlippageTooTight);
+            let value = position_value(long, held.price, held.size_usd, held.collateral_usd, market.price);
+            proceeds_cap(value, held.size_usd, market.close_fee(held.size_usd), owed)
+        }
+        Err(_) => 0,
+    };
 
     a.ensure_float()?;
     let vault_key = a.vault.key();
@@ -263,7 +269,7 @@ pub fn handle_perp_close<'info>(ctx: Context<'info, PerpRequest<'info>>, args: P
         amount: 0,
         requested_at: now,
         expected_size: 0,
-        mark: a.token.amount,
+        mark: i64::try_from(a.token.amount).unwrap_or(i64::MAX),
         cap,
     };
     emit!(Requested {
@@ -321,7 +327,7 @@ pub struct CancelRequest<'info> {
 }
 
 /// The way out when a keeper never picks a request up. Without it a stuck
-/// request would hold deposits, withdrawals and trading forever.
+/// request would hold every later open and close forever.
 pub fn handle_cancel_request<'info>(ctx: Context<'info, CancelRequest<'info>>) -> Result<()> {
     let a = ctx.accounts;
     require!(a.vault.may_trade(&a.signer.key()), BrakeError::NotAuthorised);

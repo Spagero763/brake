@@ -84,19 +84,25 @@ impl<'info> BetSwap<'info> {
             program: self.market_program.to_account_info(),
         }
     }
+}
 
-    /// Hands an empty outcome account's rent back to the owner who paid it.
-    fn close(&self, account: &InterfaceAccount<'info, TokenAccount>, signer: &[&[u8]]) -> Result<()> {
-        token_interface::close_account(CpiContext::new_with_signer(
-            self.token_program.key(),
-            CloseAccount {
-                account: account.to_account_info(),
-                destination: self.owner.to_account_info(),
-                authority: self.authority.to_account_info(),
-            },
-            &[signer],
-        ))
-    }
+/// Hands an empty outcome account's rent back to the owner who paid it.
+fn close_outcome<'info>(
+    account: &InterfaceAccount<'info, TokenAccount>,
+    owner: &Signer<'info>,
+    authority: &UncheckedAccount<'info>,
+    token_program: &Interface<'info, TokenInterface>,
+    signer: &[&[u8]],
+) -> Result<()> {
+    token_interface::close_account(CpiContext::new_with_signer(
+        token_program.key(),
+        CloseAccount {
+            account: account.to_account_info(),
+            destination: owner.to_account_info(),
+            authority: authority.to_account_info(),
+        },
+        &[signer],
+    ))
 }
 
 fn settled(vault: &Account<Vault>) -> Settled {
@@ -141,6 +147,7 @@ pub fn handle_bet_buy<'info>(ctx: Context<'info, BetSwap<'info>>, args: BetArgs)
     a.no.reload()?;
     let paid = seen.balance.checked_sub(a.token.amount).ok_or(BrakeError::Overflow)?;
     require!(paid <= args.amount, BrakeError::WrongAccount);
+    a.vault.balance_moved(seen.balance, a.token.amount);
     let bought = if args.yes { a.yes.amount } else { a.no.amount }.saturating_sub(held);
     a.vault.stake(slot, market, args.yes, paid, bought);
     emit!(Staked { vault: vault_key, market, paid, at_risk: a.vault.at_risk });
@@ -158,8 +165,6 @@ pub fn handle_bet_sell<'info>(ctx: Context<'info, BetSwap<'info>>, args: BetArgs
         emit!(settled(&a.vault));
         return Ok(());
     }
-    // a waiting close is measured by the token balance, which this would move
-    require!(a.vault.pending.kind == PENDING_NONE, BrakeError::RequestPending);
     let held = if args.yes { a.yes.amount } else { a.no.amount };
 
     let vault_key = a.vault.key();
@@ -171,6 +176,7 @@ pub fn handle_bet_sell<'info>(ctx: Context<'info, BetSwap<'info>>, args: BetArgs
     a.yes.reload()?;
     a.no.reload()?;
     let returned = a.token.amount.saturating_sub(seen.balance);
+    a.vault.balance_moved(seen.balance, a.token.amount);
     let sold = held.saturating_sub(if args.yes { a.yes.amount } else { a.no.amount });
     let market = a.market.key();
     if let Some(slot) = a.vault.bet_of(&market) {
@@ -179,8 +185,8 @@ pub fn handle_bet_sell<'info>(ctx: Context<'info, BetSwap<'info>>, args: BetArgs
     // A claim needs both accounts, so one holding a stray token keeps the
     // other open too.
     if a.vault.bet_of(&market).is_none() && a.yes.amount == 0 && a.no.amount == 0 {
-        a.close(&a.yes, signer)?;
-        a.close(&a.no, signer)?;
+        close_outcome(&a.yes, &a.owner, &a.authority, &a.token_program, signer)?;
+        close_outcome(&a.no, &a.owner, &a.authority, &a.token_program, signer)?;
     }
     emit!(Returned { vault: vault_key, market, returned, lost: a.vault.lost(), at_risk: a.vault.at_risk });
     Ok(())
@@ -238,7 +244,6 @@ pub fn handle_bet_claim<'info>(ctx: Context<'info, BetClaim<'info>>) -> Result<(
         emit!(settled(&a.vault));
         return Ok(());
     }
-    require!(a.vault.pending.kind == PENDING_NONE, BrakeError::RequestPending);
     let outcome = pmamm::read_market(&a.market)?;
     let lamports = a.authority.lamports();
 
@@ -280,9 +285,105 @@ pub fn handle_bet_claim<'info>(ctx: Context<'info, BetClaim<'info>>) -> Result<(
 
     a.token.reload()?;
     let returned = a.token.amount.saturating_sub(seen.balance);
+    a.vault.balance_moved(seen.balance, a.token.amount);
     let market = a.market.key();
     if let Some(slot) = a.vault.bet_of(&market) {
         a.vault.bet_claimed(slot, outcome.yes_won, returned);
+    }
+    emit!(Returned { vault: vault_key, market, returned, lost: a.vault.lost(), at_risk: a.vault.at_risk });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct BetRedeem<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [VAULT_SEED, vault.owner.as_ref()],
+        bump = vault.bump,
+        has_one = owner @ BrakeError::NotAuthorised,
+        has_one = token @ BrakeError::WrongAccount,
+        has_one = mint @ BrakeError::WrongAccount,
+    )]
+    pub vault: Box<Account<'info, Vault>>,
+    /// CHECK: seeds
+    #[account(mut, seeds = [AUTHORITY_SEED, vault.key().as_ref()], bump = vault.authority_bump)]
+    pub authority: UncheckedAccount<'info>,
+    #[account(mut)]
+    pub token: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
+    /// CHECK: checked by the market program
+    pub market: UncheckedAccount<'info>,
+    #[account(mut)]
+    pub yes_mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(mut)]
+    pub no_mint: Box<InterfaceAccount<'info, Mint>>,
+    /// CHECK: checked by the market program
+    #[account(mut)]
+    pub pool: UncheckedAccount<'info>,
+    #[account(
+        mut,
+        associated_token::mint = yes_mint,
+        associated_token::authority = authority,
+        associated_token::token_program = token_program,
+    )]
+    pub yes: Box<InterfaceAccount<'info, TokenAccount>>,
+    #[account(
+        mut,
+        associated_token::mint = no_mint,
+        associated_token::authority = authority,
+        associated_token::token_program = token_program,
+    )]
+    pub no: Box<InterfaceAccount<'info, TokenAccount>>,
+    /// CHECK: address
+    #[account(address = pmamm::ID)]
+    pub market_program: UncheckedAccount<'info>,
+    pub token_program: Interface<'info, TokenInterface>,
+}
+
+/// Hands pairs of one YES and one NO back to the market for one unit each,
+/// which it pays in any state, a market nobody resolves included. This is a
+/// way out, so no lock or limit is read, and no position has to be shown.
+pub fn handle_bet_redeem(ctx: Context<BetRedeem>, pairs: u64) -> Result<()> {
+    let a = ctx.accounts;
+    require!(pairs > 0, BrakeError::ZeroAmount);
+    a.vault.refresh(Clock::get()?.unix_timestamp);
+    let (balance, yes, no) = (a.token.amount, a.yes.amount, a.no.amount);
+
+    let vault_key = a.vault.key();
+    let signer: &[&[u8]] = &[AUTHORITY_SEED, vault_key.as_ref(), &[a.vault.authority_bump]];
+    pmamm::redeem_pair(
+        &pmamm::MarketAccounts {
+            signer: a.authority.to_account_info(),
+            market: a.market.to_account_info(),
+            collateral_mint: a.mint.to_account_info(),
+            yes_mint: a.yes_mint.to_account_info(),
+            no_mint: a.no_mint.to_account_info(),
+            pool: a.pool.to_account_info(),
+            collateral: a.token.to_account_info(),
+            yes: a.yes.to_account_info(),
+            no: a.no.to_account_info(),
+            token_program: a.token_program.to_account_info(),
+            program: a.market_program.to_account_info(),
+        },
+        pairs,
+        signer,
+    )?;
+
+    a.token.reload()?;
+    a.yes.reload()?;
+    a.no.reload()?;
+    let returned = a.token.amount.saturating_sub(balance);
+    a.vault.balance_moved(balance, a.token.amount);
+    let redeemed = yes.saturating_sub(a.yes.amount).min(no.saturating_sub(a.no.amount));
+    let market = a.market.key();
+    if let Some(slot) = a.vault.bet_of(&market) {
+        a.vault.bet_redeemed(slot, redeemed, returned);
+    }
+    if a.vault.bet_of(&market).is_none() && a.yes.amount == 0 && a.no.amount == 0 {
+        close_outcome(&a.yes, &a.owner, &a.authority, &a.token_program, signer)?;
+        close_outcome(&a.no, &a.owner, &a.authority, &a.token_program, signer)?;
     }
     emit!(Returned { vault: vault_key, market, returned, lost: a.vault.lost(), at_risk: a.vault.at_risk });
     Ok(())
@@ -298,17 +399,17 @@ pub struct BetWriteOff<'info> {
         has_one = owner @ BrakeError::NotAuthorised,
     )]
     pub vault: Box<Account<'info, Vault>>,
-    /// CHECK: owner and layout are checked when its end time is read
+    /// CHECK: only its address is used, to name the bet
     pub market: UncheckedAccount<'info>,
 }
 
-/// A market whose creator never resolves it holds its stake at risk for good.
-/// Once trading has ended this books the stake as lost, so it can age out of
-/// the window like any loss.
+/// A stake can be stranded with the market still open: the creator may never
+/// resolve it, or its liquidity may be withdrawn years before it ends. This
+/// books what is left of the stake as lost, at any time, so that it ages out
+/// of the window like any loss. Whatever the tokens pay later is not counted.
 pub fn handle_bet_write_off(ctx: Context<BetWriteOff>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let market = ctx.accounts.market.key();
-    require!(now >= pmamm::read_market(&ctx.accounts.market)?.end, BrakeError::MarketStillOpen);
 
     let vault = &mut ctx.accounts.vault;
     vault.refresh(now);

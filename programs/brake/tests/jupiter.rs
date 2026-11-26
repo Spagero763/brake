@@ -1,13 +1,20 @@
 mod common;
 
 use {
-    brake::{constants::*, error::BrakeError, state::*},
+    brake::{
+        constants::*,
+        error::BrakeError,
+        instructions::{PerpCloseArgs, PerpOpenArgs},
+        jupiter,
+        state::*,
+    },
     common::*,
     solana_signer::Signer,
 };
 
 const LONG: Side = Side::Long;
 const SHORT: Side = Side::Short;
+const UNITS: u32 = 600_000;
 
 fn world() -> (World, solana_keypair::Keypair) {
     World::with_vault(rules(usdc(100), 40), usdc(300))
@@ -204,20 +211,149 @@ fn short_with_usdc_collateral_opens_closes_and_settles() {
 }
 
 #[test]
-fn deposit_and_withdraw_wait_for_a_pending_request() {
+fn deposit_and_withdraw_go_through_while_an_open_waits() {
     let (mut w, owner) = world();
     let funder = w.wallet(usdc(50));
     let request = w.open(&owner, LONG, usdc(100), usdc(20)).unwrap();
 
-    refused(w.deposit(&funder, usdc(50)), BrakeError::RequestPending);
-    refused(w.withdraw(&owner, usdc(50)), BrakeError::RequestPending);
-
-    w.execute_open(LONG, &request).unwrap();
-    w.settle().unwrap();
     w.deposit(&funder, usdc(50)).unwrap();
     w.withdraw(&owner, usdc(30)).unwrap();
     assert_eq!(w.vault_balance(), usdc(300));
     assert_eq!(w.wallet_balance(&owner.pubkey()), usdc(30));
+
+    w.execute_open(LONG, &request).unwrap();
+    w.settle().unwrap();
+    let vault = w.state();
+    assert_eq!(vault.at_risk, usdc(20));
+    assert_eq!(vault.lost(), 0);
+    assert_eq!(vault.pending, Pending::default());
+}
+
+#[test]
+fn deposit_and_withdrawal_while_a_close_waits_leave_the_booked_loss_exact() {
+    let (mut w, owner) = world();
+    let funder = w.wallet(usdc(50));
+    filled(&mut w, &owner, LONG, usdc(100), usdc(20));
+
+    let request = w.close(&owner, LONG).unwrap();
+    assert_eq!(w.state().pending.mark, usdc(280) as i64);
+    w.deposit(&funder, usdc(50)).unwrap();
+    w.withdraw(&owner, usdc(120)).unwrap();
+    assert_eq!(w.state().pending.mark, usdc(210) as i64);
+
+    w.execute_close(LONG, &request).unwrap();
+    let proceeds = w.vault_balance() - usdc(210);
+    assert!(proceeds > 0 && proceeds < usdc(20));
+    w.settle().unwrap();
+
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(20) - proceeds);
+    assert_eq!(vault.at_risk, 0);
+    assert_eq!(vault.locked_until, 0);
+}
+
+#[test]
+fn proceeds_withdrawn_before_they_are_booked_still_count() {
+    let (mut w, owner) = world();
+    filled(&mut w, &owner, SHORT, usdc(100), usdc(20));
+
+    let request = w.close(&owner, SHORT).unwrap();
+    w.execute_close(SHORT, &request).unwrap();
+    let proceeds = w.vault_balance() - usdc(280);
+    w.withdraw(&owner, usdc(280) + proceeds).unwrap();
+    // more has left than was there when the close was asked for
+    assert_eq!(w.state().pending.mark, -(proceeds as i64));
+    w.settle().unwrap();
+
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(20) - proceeds);
+    assert_eq!(vault.at_risk, 0);
+    assert_eq!(vault.locked_until, 0);
+}
+
+/// The closest a bound may sit to the market, and one unit closer than that.
+fn bounds(w: &World, buying: bool) -> (u64, u64) {
+    let price = w.sol_price() / 100;
+    let margin = (price * MIN_SLIPPAGE_BPS).div_ceil(10_000);
+    if buying {
+        (price + margin, price + margin - 1)
+    } else {
+        (price - margin, price - margin + 1)
+    }
+}
+
+#[test]
+fn bound_too_close_to_the_market_is_refused_on_open_and_on_close_for_both_sides() {
+    for side in [LONG, SHORT] {
+        let (mut w, owner) = world();
+        w.stamp_prices(w.now);
+        let open = |w: &mut World, price_slippage: u64| {
+            let args = PerpOpenArgs {
+                side: if side == LONG { jupiter::LONG } else { jupiter::SHORT },
+                size_usd: usdc(100),
+                collateral: usdc(20),
+                price_slippage,
+                min_out: (side == LONG).then_some(0),
+                counter: w.next_counter(),
+            };
+            let (ix, request) = w.open_ix(&owner, side, args);
+            w.send(&[World::units(UNITS), ix], &owner, &[]).map(|_| request)
+        };
+        // opening a long buys, opening a short sells
+        let (loose, tight) = bounds(&w, side == LONG);
+        refused(open(&mut w, tight), BrakeError::SlippageTooTight);
+        assert_eq!(w.state().pending, Pending::default());
+        assert_eq!(w.vault_balance(), usdc(300));
+        let request = open(&mut w, loose).unwrap();
+        // a bound at the margin is one the keeper fills
+        w.execute_open(side, &request).unwrap();
+        w.settle().unwrap();
+        assert_eq!(w.position_size(side), usdc(100));
+
+        let close = |w: &mut World, price_slippage: u64| {
+            let args = PerpCloseArgs { price_slippage, min_out: None, counter: w.next_counter() };
+            let (ix, request) = w.close_ix(&owner, side, args);
+            w.send(&[World::units(UNITS), ix], &owner, &[]).map(|_| request)
+        };
+        // closing a long sells, closing a short buys
+        let (loose, tight) = bounds(&w, side == SHORT);
+        refused(close(&mut w, tight), BrakeError::SlippageTooTight);
+        assert_eq!(w.state().pending, Pending::default());
+        let request = close(&mut w, loose).unwrap();
+        w.execute_close(side, &request).unwrap();
+        w.settle().unwrap();
+        assert_eq!(w.position_size(side), 0);
+        assert_eq!(w.state().at_risk, 0);
+    }
+}
+
+#[test]
+fn open_against_a_stale_price_or_another_markets_price_is_refused() {
+    let (mut w, owner) = world();
+    let long = |w: &mut World| PerpOpenArgs {
+        side: jupiter::LONG,
+        size_usd: usdc(100),
+        collateral: usdc(20),
+        price_slippage: w.sol_price() / 50,
+        min_out: Some(0),
+        counter: w.next_counter(),
+    };
+
+    w.stamp_prices(w.now - MAX_PRICE_AGE - 1);
+    let args = long(&mut w);
+    let (ix, _) = w.open_ix(&owner, LONG, args);
+    refused(w.send(&[World::units(UNITS), ix], &owner, &[]), BrakeError::StaleOracle);
+
+    w.stamp_prices(w.now);
+    let args = long(&mut w);
+    let (ix, _) = w.open_ix_priced_by(&owner, LONG, args, key(USDC_ORACLE));
+    refused(w.send(&[World::units(UNITS), ix], &owner, &[]), BrakeError::InvalidOracle);
+
+    assert_eq!(w.state().at_risk, 0);
+    assert_eq!(w.vault_balance(), usdc(300));
+    let args = long(&mut w);
+    let (ix, _) = w.open_ix(&owner, LONG, args);
+    w.send(&[World::units(UNITS), ix], &owner, &[]).unwrap();
 }
 
 #[test]
@@ -411,23 +547,45 @@ fn refunded_add_releases_only_the_add() {
 }
 
 #[test]
-fn close_against_a_stale_price_is_refused() {
+fn close_against_a_stale_price_goes_through_and_books_the_whole_cost() {
     let (mut w, owner) = world();
     filled(&mut w, &owner, LONG, usdc(100), usdc(20));
     let feed = key(SOL_ORACLE);
 
     w.set_oracle(&feed, w.sol_price(), w.now - MAX_PRICE_AGE - 1);
-    refused(w.close_priced_by(&owner, LONG, feed), BrakeError::StaleOracle);
-    w.set_oracle(&feed, w.sol_price(), w.now - MAX_PRICE_AGE);
-    w.close_priced_by(&owner, LONG, feed).unwrap();
+    let request = w.close_priced_by(&owner, LONG, feed).unwrap();
+    assert_eq!(w.state().pending.cap, 0);
+
+    w.execute_close(LONG, &request).unwrap();
+    assert!(w.vault_balance() > usdc(299));
+    w.settle().unwrap();
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(20));
+    assert_eq!(vault.at_risk, 0);
+    assert_eq!(vault.perps[0], Perp::default());
+    assert_eq!(vault.locked_until, w.now + WIPEOUT_LOCK);
 }
 
 #[test]
-fn close_against_another_markets_price_is_refused() {
+fn close_against_a_price_a_minute_old_is_still_valued() {
     let (mut w, owner) = world();
     filled(&mut w, &owner, LONG, usdc(100), usdc(20));
-    refused(w.close_priced_by(&owner, LONG, key(USDC_ORACLE)), BrakeError::InvalidOracle);
-    assert_eq!(w.state().pending, Pending::default());
+    let feed = key(SOL_ORACLE);
+
+    w.set_oracle(&feed, w.sol_price(), w.now - MAX_PRICE_AGE);
+    w.close_priced_by(&owner, LONG, feed).unwrap();
+    let cap = w.state().pending.cap;
+    assert!(cap > usdc(19) && cap < usdc(20), "{cap}");
+}
+
+#[test]
+fn close_against_another_markets_price_goes_through_and_counts_nothing_back() {
+    let (mut w, owner) = world();
+    filled(&mut w, &owner, LONG, usdc(100), usdc(20));
+    w.close_priced_by(&owner, LONG, key(USDC_ORACLE)).unwrap();
+    let pending = w.state().pending;
+    assert_eq!(pending.kind, PENDING_CLOSE);
+    assert_eq!(pending.cap, 0);
 }
 
 #[test]
@@ -454,7 +612,8 @@ fn owner_can_withdraw_an_open_the_keeper_never_fills() {
     let (mut w, owner) = world();
     w.open(&owner, LONG, usdc(100), usdc(20)).unwrap();
     assert_eq!(w.vault_balance(), usdc(280));
-    refused(w.withdraw(&owner, usdc(1)), BrakeError::RequestPending);
+    // one request at a time
+    refused(w.open(&owner, SHORT, usdc(50), usdc(10)), BrakeError::RequestPending);
 
     // Jupiter only lets an owner take a request back once the keeper's time is up
     refused_by_jupiter(w.cancel(&owner, LONG), ("InstructionNotAllowed", 6027));

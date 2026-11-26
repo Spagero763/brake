@@ -21,9 +21,11 @@ pub struct OpenVault<'info> {
     /// CHECK: holds no data; owns the vault's tokens and positions
     #[account(mut, seeds = [AUTHORITY_SEED, vault.key().as_ref()], bump)]
     pub authority: UncheckedAccount<'info>,
+    #[account(constraint = mint.decimals == TOKEN_DECIMALS @ BrakeError::InvalidMint)]
     pub mint: Box<InterfaceAccount<'info, Mint>>,
+    // anyone can create this account ahead of the owner, so one that exists is taken as it is
     #[account(
-        init,
+        init_if_needed,
         payer = owner,
         associated_token::mint = mint,
         associated_token::authority = authority,
@@ -68,6 +70,7 @@ pub fn handle_open_vault(ctx: Context<OpenVault>, rules: Rules) -> Result<()> {
 pub struct Deposit<'info> {
     pub depositor: Signer<'info>,
     #[account(
+        mut,
         seeds = [VAULT_SEED, vault.owner.as_ref()],
         bump = vault.bump,
         has_one = token @ BrakeError::WrongAccount,
@@ -83,28 +86,32 @@ pub struct Deposit<'info> {
 }
 
 pub fn handle_deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
+    let a = ctx.accounts;
     require!(amount > 0, BrakeError::ZeroAmount);
-    // the balance is the yardstick for a pending request, so it must not move
-    require!(ctx.accounts.vault.pending.kind == PENDING_NONE, BrakeError::RequestPending);
+    let before = a.token.amount;
     token_interface::transfer_checked(
         CpiContext::new(
-            ctx.accounts.token_program.key(),
+            a.token_program.key(),
             TransferChecked {
-                from: ctx.accounts.source.to_account_info(),
-                mint: ctx.accounts.mint.to_account_info(),
-                to: ctx.accounts.token.to_account_info(),
-                authority: ctx.accounts.depositor.to_account_info(),
+                from: a.source.to_account_info(),
+                mint: a.mint.to_account_info(),
+                to: a.token.to_account_info(),
+                authority: a.depositor.to_account_info(),
             },
         ),
         amount,
-        ctx.accounts.mint.decimals,
-    )
+        a.mint.decimals,
+    )?;
+    a.token.reload()?;
+    a.vault.balance_moved(before, a.token.amount);
+    Ok(())
 }
 
 #[derive(Accounts)]
 pub struct Withdraw<'info> {
     pub owner: Signer<'info>,
     #[account(
+        mut,
         seeds = [VAULT_SEED, vault.owner.as_ref()],
         bump = vault.bump,
         has_one = owner @ BrakeError::NotAuthorised,
@@ -124,24 +131,28 @@ pub struct Withdraw<'info> {
 }
 
 pub fn handle_withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
+    let a = ctx.accounts;
     require!(amount > 0, BrakeError::ZeroAmount);
-    require!(ctx.accounts.vault.pending.kind == PENDING_NONE, BrakeError::RequestPending);
-    let vault_key = ctx.accounts.vault.key();
-    let signer: &[&[u8]] = &[AUTHORITY_SEED, vault_key.as_ref(), &[ctx.accounts.vault.authority_bump]];
+    let before = a.token.amount;
+    let vault_key = a.vault.key();
+    let signer: &[&[u8]] = &[AUTHORITY_SEED, vault_key.as_ref(), &[a.vault.authority_bump]];
     token_interface::transfer_checked(
         CpiContext::new_with_signer(
-            ctx.accounts.token_program.key(),
+            a.token_program.key(),
             TransferChecked {
-                from: ctx.accounts.token.to_account_info(),
-                mint: ctx.accounts.mint.to_account_info(),
-                to: ctx.accounts.destination.to_account_info(),
-                authority: ctx.accounts.authority.to_account_info(),
+                from: a.token.to_account_info(),
+                mint: a.mint.to_account_info(),
+                to: a.destination.to_account_info(),
+                authority: a.authority.to_account_info(),
             },
             &[signer],
         ),
         amount,
-        ctx.accounts.mint.decimals,
-    )
+        a.mint.decimals,
+    )?;
+    a.token.reload()?;
+    a.vault.balance_moved(before, a.token.amount);
+    Ok(())
 }
 
 #[derive(Accounts)]

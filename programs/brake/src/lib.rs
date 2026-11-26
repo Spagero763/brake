@@ -65,6 +65,10 @@ pub mod brake {
         handle_bet_claim(ctx)
     }
 
+    pub fn bet_redeem(ctx: Context<BetRedeem>, pairs: u64) -> Result<()> {
+        handle_bet_redeem(ctx, pairs)
+    }
+
     pub fn bet_write_off(ctx: Context<BetWriteOff>) -> Result<()> {
         handle_bet_write_off(ctx)
     }

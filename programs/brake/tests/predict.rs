@@ -326,7 +326,7 @@ fn bet_and_a_perps_position_share_one_limit() {
 }
 
 #[test]
-fn buy_sell_and_claim_wait_for_a_pending_perps_request() {
+fn buy_sell_and_claim_go_through_while_a_perps_request_waits() {
     let (mut w, owner) = world();
     let decided = market(&mut w);
     let open = w.open_market(w.now + 2 * HOUR, 5_000);
@@ -335,16 +335,167 @@ fn buy_sell_and_claim_wait_for_a_pending_perps_request() {
     w.resolve(&decided, YES);
 
     let request = w.open(&owner, Side::Long, usdc(100), usdc(20)).unwrap();
-    refused(w.bet_buy(&owner, &open, YES, usdc(10)), BrakeError::RequestPending);
-    refused(w.bet_sell(&owner, &open, YES, tokens), BrakeError::RequestPending);
-    refused(w.bet_claim(&owner, &decided), BrakeError::RequestPending);
     assert_eq!(w.state().at_risk, usdc(60));
+    // the collateral of a request not yet filled counts against the limit all the same
+    refused(w.bet_buy(&owner, &open, YES, usdc(41)), BrakeError::OverLimit);
+    let more = staked(&mut w, &owner, &open, usdc(10));
+    assert_eq!(w.state().at_risk, usdc(70));
+    w.bet_sell(&owner, &open, YES, tokens + more).unwrap();
+    w.bet_claim(&owner, &decided).unwrap();
+    let vault = w.state();
+    assert_eq!(vault.at_risk, usdc(20));
+    assert_eq!(vault.pending.request, request);
 
     w.execute_open(Side::Long, &request).unwrap();
     w.settle().unwrap();
-    w.bet_sell(&owner, &open, YES, tokens).unwrap();
-    w.bet_claim(&owner, &decided).unwrap();
-    assert_eq!(w.state().at_risk, usdc(20));
+    let vault = w.state();
+    assert_eq!(vault.at_risk, usdc(20));
+    assert_eq!(vault.pending, Pending::default());
+}
+
+#[test]
+fn bet_bought_and_sold_while_a_close_waits_leaves_both_losses_exact() {
+    let (mut w, owner) = world();
+    let market = market(&mut w);
+    let request = w.open(&owner, Side::Long, usdc(100), usdc(20)).unwrap();
+    w.execute_open(Side::Long, &request).unwrap();
+    w.settle().unwrap();
+
+    let request = w.close(&owner, Side::Long).unwrap();
+    let tokens = staked(&mut w, &owner, &market, usdc(30));
+    assert_eq!(w.state().pending.mark, usdc(250) as i64);
+    w.bet_sell(&owner, &market, YES, tokens).unwrap();
+    let back = w.vault_balance() - usdc(250);
+    assert!(back > 0 && back < usdc(30));
+    assert_eq!(w.state().lost(), usdc(30) - back);
+
+    w.execute_close(Side::Long, &request).unwrap();
+    let proceeds = w.vault_balance() - usdc(250) - back;
+    assert!(proceeds > 0 && proceeds < usdc(20));
+    w.settle().unwrap();
+    let vault = w.state();
+    assert_eq!(vault.lost(), (usdc(30) - back) + (usdc(20) - proceeds));
+    assert_eq!(vault.at_risk, 0);
+    assert_eq!(vault.locked_until, 0);
+}
+
+#[test]
+fn claim_while_a_close_waits_does_not_pass_for_its_proceeds() {
+    let (mut w, owner) = world();
+    let market = market(&mut w);
+    let tokens = staked(&mut w, &owner, &market, usdc(40));
+    let request = w.open(&owner, Side::Short, usdc(100), usdc(20)).unwrap();
+    w.execute_open(Side::Short, &request).unwrap();
+    w.settle().unwrap();
+    w.resolve(&market, YES);
+
+    let request = w.close(&owner, Side::Short).unwrap();
+    w.bet_claim(&owner, &market).unwrap();
+    assert_eq!(w.vault_balance(), usdc(240) + tokens);
+    w.execute_close(Side::Short, &request).unwrap();
+    let proceeds = w.vault_balance() - usdc(240) - tokens;
+    w.settle().unwrap();
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(20) - proceeds);
+    assert_eq!(vault.at_risk, 0);
+}
+
+/// Stakes on both sides and returns the YES and the NO that bought.
+fn both_sides(w: &mut World, owner: &solana_keypair::Keypair, market: &Market, each: u64) -> (u64, u64) {
+    w.bet_buy(owner, market, YES, each).unwrap();
+    w.bet_buy(owner, market, NO, each).unwrap();
+    w.held(market)
+}
+
+#[test]
+fn pairs_redeem_for_a_unit_each_and_pay_the_stake_down_lock_or_no_lock() {
+    let (mut w, owner) = world();
+    let market = market(&mut w);
+    let (yes, no) = both_sides(&mut w, &owner, &market, usdc(40));
+    let pairs = yes.min(no);
+    w.pause(&owner, w.now + HOUR / 2).unwrap();
+
+    refused(w.bet_redeem(&owner, &market, 0), BrakeError::ZeroAmount);
+    w.bet_redeem(&owner, &market, pairs / 2).unwrap();
+    // cheap enough for the default budget of a transaction
+    assert!(w.units < 200_000, "{}", w.units);
+    assert_eq!(w.vault_balance(), usdc(220) + pairs / 2);
+    let vault = w.state();
+    let left = Bet { market: market.address, cost: usdc(80) - pairs / 2, yes: yes - pairs / 2, no: no - pairs / 2 };
+    assert_eq!(vault.bets[0], left);
+    assert_eq!(vault.at_risk, left.cost);
+    assert_eq!(vault.lost(), 0);
+    assert_eq!(w.held(&market), (left.yes, left.no));
+
+    w.bet_redeem(&owner, &market, pairs - pairs / 2).unwrap();
+    assert_eq!(w.vault_balance(), usdc(220) + pairs);
+    let vault = w.state();
+    assert_eq!(vault.bets[0], Bet { market: market.address, cost: usdc(80) - pairs, yes: yes - pairs, no: no - pairs });
+    assert_eq!(vault.lost(), 0);
+    assert_eq!(vault.room(), usdc(20) + pairs);
+}
+
+#[test]
+fn pairs_redeem_in_a_market_past_its_end_that_nobody_resolves() {
+    let (mut w, owner) = world();
+    let market = market(&mut w);
+    let (yes, no) = both_sides(&mut w, &owner, &market, usdc(40));
+    let pairs = yes.min(no);
+    w.advance(market.end - w.now + DAY);
+
+    refused_by_market(w.bet_sell(&owner, &market, YES, yes), MARKET_EXPIRED);
+    refused_by_market(w.bet_claim(&owner, &market), MARKET_UNRESOLVED);
+    w.bet_redeem(&owner, &market, pairs).unwrap();
+
+    assert_eq!(w.vault_balance(), usdc(220) + pairs);
+    let vault = w.state();
+    assert_eq!(vault.at_risk, usdc(80) - pairs);
+    assert_eq!(vault.lost(), 0);
+    // what is left has nothing to pair it with
+    refused_by_market(w.bet_redeem(&owner, &market, 1), ("InsufficientBalance", 6006));
+}
+
+#[test]
+fn pairs_made_with_tokens_sent_in_do_not_pay_the_stake_down() {
+    let (mut w, owner) = world();
+    let giver = w.wallet(usdc(60));
+    let market = market(&mut w);
+    let tokens = staked(&mut w, &owner, &market, usdc(40));
+    w.outside_buy(&giver, &market, NO, usdc(60)).unwrap();
+    w.give_tokens(&giver, &market.no_mint, tokens);
+    let funds = w.lamports(&owner.pubkey());
+
+    w.bet_redeem(&owner, &market, tokens).unwrap();
+
+    // the money lands in the vault, and the books count none of it
+    assert_eq!(w.vault_balance(), usdc(260) + tokens);
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(40));
+    assert_eq!(vault.at_risk, 0);
+    assert_eq!(vault.bets[0], Bet::default());
+    // nothing is held any more, so both accounts close and their rent goes back
+    assert!(outcome_accounts_are_closed(&w, &market));
+    assert!(w.lamports(&owner.pubkey()) > funds);
+}
+
+#[test]
+fn pairs_redeemed_while_a_close_waits_do_not_pass_for_its_proceeds() {
+    let (mut w, owner) = world();
+    let market = market(&mut w);
+    let (yes, no) = both_sides(&mut w, &owner, &market, usdc(30));
+    let pairs = yes.min(no);
+    let request = w.open(&owner, Side::Short, usdc(100), usdc(20)).unwrap();
+    w.execute_open(Side::Short, &request).unwrap();
+    w.settle().unwrap();
+
+    let request = w.close(&owner, Side::Short).unwrap();
+    w.bet_redeem(&owner, &market, pairs).unwrap();
+    w.execute_close(Side::Short, &request).unwrap();
+    let proceeds = w.vault_balance() - usdc(220) - pairs;
+    w.settle().unwrap();
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(20) - proceeds);
+    assert_eq!(vault.at_risk, usdc(60) - pairs);
 }
 
 #[test]
@@ -360,6 +511,7 @@ fn stranger_and_trader_cannot_bet_or_take_sol() {
         refused(w.bet_buy(signer, &market, YES, usdc(10)), BrakeError::NotAuthorised);
         refused(w.bet_sell(signer, &market, YES, tokens), BrakeError::NotAuthorised);
         refused(w.bet_claim(signer, &market), BrakeError::NotAuthorised);
+        refused(w.bet_redeem(signer, &market, 1), BrakeError::NotAuthorised);
         refused(w.bet_write_off(signer, &market), BrakeError::NotAuthorised);
         refused(w.withdraw_sol(signer, 1), BrakeError::NotAuthorised);
     }
@@ -370,16 +522,36 @@ fn stranger_and_trader_cannot_bet_or_take_sol() {
 }
 
 #[test]
-fn write_off_waits_for_the_end_of_trading_and_a_later_claim_only_pays() {
+fn write_off_books_the_stake_while_the_market_still_trades_and_a_later_sale_only_pays() {
+    let (mut w, owner) = world();
+    let market = market(&mut w);
+    let tokens = staked(&mut w, &owner, &market, usdc(40));
+
+    w.bet_write_off(&owner, &market).unwrap();
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(40));
+    assert_eq!(vault.at_risk, 0);
+    assert_eq!(vault.bets[0], Bet::default());
+    assert_eq!(vault.locked_until, 0);
+    refused(w.bet_write_off(&owner, &market), BrakeError::NoPosition);
+
+    // the tokens are still there and still sell, and the booked loss stays booked
+    w.bet_sell(&owner, &market, YES, tokens).unwrap();
+    assert!(w.vault_balance() > usdc(260));
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(40));
+    assert_eq!(vault.room(), usdc(60));
+    assert!(outcome_accounts_are_closed(&w, &market));
+}
+
+#[test]
+fn write_off_after_the_end_of_trading_and_a_later_claim_only_pays() {
     for resolved_first in [false, true] {
         let (mut w, owner) = world();
         let market = market(&mut w);
         let tokens = staked(&mut w, &owner, &market, usdc(40));
 
-        refused(w.bet_write_off(&owner, &market), BrakeError::MarketStillOpen);
-        w.advance(market.end - w.now - 1);
-        refused(w.bet_write_off(&owner, &market), BrakeError::MarketStillOpen);
-        w.advance(1);
+        w.advance(market.end - w.now);
         if resolved_first {
             w.resolve(&market, YES);
         } else {

@@ -138,8 +138,12 @@ impl World {
         if self.vault.perps[slot].cost == 0 && self.held[slot] != 0 {
             return;
         }
-        if self.vault.check_open(self.now, amount).is_err() {
+        if self.vault.pending.kind != PENDING_NONE || self.vault.check_open(self.now, amount).is_err() {
             self.refused += 1;
+            return;
+        }
+        // the transfer to Jupiter would fail
+        if amount > self.balance {
             return;
         }
         self.balance -= amount;
@@ -193,7 +197,7 @@ impl World {
             amount: 0,
             requested_at: self.now,
             expected_size: 0,
-            mark: self.balance,
+            mark: self.balance as i64,
             cap: fair + slack,
         };
         self.request = Some(Request::Close { slot, fair, slack });
@@ -255,8 +259,11 @@ impl World {
             return;
         }
         let Some(slot) = self.vault.bet_of(&market(id)).or(self.vault.free_bet()) else { return };
+        if amount > self.balance {
+            return;
+        }
         // one token per unit staked is as good a price as any for the books
-        self.balance -= amount;
+        self.moved(self.balance - amount);
         self.vault.stake(slot, market(id), true, amount, amount);
         self.staked[id].0 += amount;
         self.staked[id].2 += amount;
@@ -272,13 +279,13 @@ impl World {
     /// `extra` tokens sent in by someone else are sold along with it.
     fn sell_bet(&mut self, id: usize, back: u64, exit: bool, extra: u64) {
         let (paid, _, held) = self.staked[id];
-        if paid == 0 || self.reconcile() || self.vault.pending.kind != PENDING_NONE {
+        if paid == 0 || self.reconcile() {
             return;
         }
         // tokens are alike, so the vault's own are taken to leave first
         let sold = if exit || held < 2 { held } else { held / 2 } + extra;
         let ours = sold.min(held);
-        self.balance += back;
+        self.moved(self.balance + back);
         let counted = (back as u128 * ours as u128 / sold as u128) as u64;
         self.staked[id].1 += counted;
         self.staked[id].2 -= ours;
@@ -309,6 +316,21 @@ impl World {
             self.close_done_at = Some(self.now);
             self.note_hidden();
         }
+    }
+
+    /// The program moves the balance itself, and tells the books exactly as
+    /// its own instructions do.
+    fn moved(&mut self, balance: u64) {
+        self.vault.balance_moved(self.balance, balance);
+        self.balance = balance;
+    }
+
+    fn deposit(&mut self, amount: u64) {
+        self.moved(self.balance + amount);
+    }
+
+    fn withdraw(&mut self, amount: u64) {
+        self.moved(self.balance - amount.min(self.balance));
     }
 
     /// Anyone can send tokens straight to the vault's token account.
@@ -375,10 +397,16 @@ fn walk(seed: u64, steps: usize, limit: u64, mode: Mode) -> World {
     let mut world = World::new(limit, 1_800_000_000 + (seed % 86_400) as i64);
     for _ in 0..steps {
         let slot = rng.below(MAX_PERPS as u64) as usize;
-        match rng.below(112) {
+        match rng.below(124) {
             100..=106 => {
                 let amount = 1 + rng.below(limit / 2 + 1);
                 world.bet(rng.below(MAX_BETS as u64) as usize, amount);
+            }
+            112..=117 => world.deposit(1 + rng.below(1_000_000_000_000)),
+            118..=123 => {
+                // now and then everything, proceeds of a close not yet booked included
+                let amount = if rng.chance(25) { world.balance } else { rng.below(world.balance + 1) };
+                world.withdraw(amount);
             }
             107..=111 => {
                 let id = rng.below(MAX_BETS as u64) as usize;
@@ -559,7 +587,7 @@ fn a_top_up_cannot_hide_a_close_loss_beyond_the_cap() {
         amount: 0,
         requested_at: world.now,
         expected_size: 0,
-        mark: world.balance,
+        mark: world.balance as i64,
         cap: 25_000_000,
     };
     world.held[0] = 0;
@@ -594,13 +622,144 @@ fn the_cap_follows_the_position_value() {
     let collateral = 100_000_000;
     let fee = size * 6 / 10_000;
     let slack = size * CLOSE_SLACK_BPS / 10_000;
-    let cap = |long, price| proceeds_cap(long, entry, size, collateral, price, 6);
+    let cap = |long, price| proceeds_cap(position_value(long, entry, size, collateral, price), size, fee, 0);
     assert_eq!(cap(true, entry), collateral - fee + slack);
     assert_eq!(cap(true, 105_000_000), 150_000_000 - fee + slack);
     assert_eq!(cap(true, 95_000_000), 50_000_000 - fee + slack);
     assert_eq!(cap(true, 80_000_000), slack);
     assert_eq!(cap(false, 95_000_000), 150_000_000 - fee + slack);
     assert_eq!(cap(false, 105_000_000), 50_000_000 - fee + slack);
+}
+
+#[test]
+fn the_cap_comes_down_by_the_borrow_fee_owed() {
+    let size = 1_000_000_000;
+    let slack = size * CLOSE_SLACK_BPS / 10_000;
+    assert_eq!(proceeds_cap(100_000_000, size, 700_000, 0), 99_300_000 + slack);
+    assert_eq!(proceeds_cap(100_000_000, size, 700_000, 30_000_000), 69_300_000 + slack);
+    // a position that owes more than it is worth returns nothing but the slack
+    assert_eq!(proceeds_cap(100_000_000, size, 700_000, 250_000_000), slack);
+}
+
+#[test]
+fn a_losing_position_is_valued_down_to_the_last_unit() {
+    // a third of a unit lost counts as a whole one
+    assert_eq!(position_value(true, 3, 1, 10, 2), 9);
+    assert_eq!(position_value(false, 3, 1, 10, 4), 9);
+    assert_eq!(position_value(true, 3, 1, 10, 4), 10);
+    assert_eq!(position_value(true, 0, 1_000, 10, 4), 0);
+}
+
+fn closing(world: &mut World, cap: u64) {
+    world.vault.pending = Pending {
+        kind: PENDING_CLOSE,
+        slot: 0,
+        request: Pubkey::default(),
+        amount: 0,
+        requested_at: world.now,
+        expected_size: 0,
+        mark: world.balance as i64,
+        cap,
+    };
+}
+
+#[test]
+fn a_deposit_and_a_withdrawal_inside_a_close_leave_the_loss_exact() {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    world.open(0, 40_000_000);
+    executed(&mut world, 0, 40_000_000);
+    closing(&mut world, 30_000_000);
+
+    world.deposit(500_000_000);
+    world.withdraw(120_000_000);
+    world.held[0] = 0;
+    world.balance += 24_000_000;
+    world.deposit(7_000_000);
+    world.reconcile();
+    assert_eq!(world.vault.lost(), 16_000_000);
+    assert_eq!(world.vault.at_risk, 0);
+}
+
+#[test]
+fn proceeds_taken_out_before_they_are_booked_still_count() {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    world.open(0, 40_000_000);
+    executed(&mut world, 0, 40_000_000);
+    closing(&mut world, 30_000_000);
+
+    world.held[0] = 0;
+    world.balance += 24_000_000;
+    world.withdraw(world.balance);
+    assert_eq!(world.vault.pending.mark, -24_000_000);
+    world.reconcile();
+    assert_eq!(world.vault.lost(), 16_000_000);
+    assert!(!world.vault.locked(world.now));
+}
+
+#[test]
+fn a_stake_and_a_sale_inside_a_close_leave_both_losses_exact() {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    world.open(0, 40_000_000);
+    executed(&mut world, 0, 40_000_000);
+    closing(&mut world, 30_000_000);
+    world.request = Some(Request::Close { slot: 0, fair: 24_000_000, slack: 0 });
+
+    world.bet(0, 30_000_000);
+    world.sell_bet(0, 21_000_000, true, 0);
+    assert_eq!(world.vault.lost(), 9_000_000);
+
+    world.request = None;
+    world.held[0] = 0;
+    world.balance += 24_000_000;
+    world.reconcile();
+    assert_eq!(world.vault.lost(), 9_000_000 + 16_000_000);
+    assert_eq!(world.vault.at_risk, 0);
+}
+
+#[test]
+fn a_deposit_while_an_open_waits_changes_nothing() {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    world.open(0, 40_000_000);
+    let pending = world.vault.pending;
+    world.deposit(40_000_000);
+    world.withdraw(15_000_000);
+    assert_eq!(world.vault.pending, pending);
+    executed(&mut world, 0, 40_000_000);
+    assert_eq!(world.vault.at_risk, 40_000_000);
+}
+
+#[test]
+fn a_second_request_waits_and_a_stake_does_not() {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    world.open(0, 40_000_000);
+    let (accepted, refused) = (world.accepted, world.refused);
+    world.open(1, 10_000_000);
+    assert_eq!((world.accepted, world.refused), (accepted, refused + 1));
+    world.bet(0, 10_000_000);
+    assert_eq!(world.accepted, accepted + 1);
+    assert_eq!(world.vault.at_risk, 50_000_000);
+}
+
+#[test]
+fn leverage_is_judged_against_what_backs_the_position_now() {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    world.vault.rules.max_leverage_bps = 40 * LEVERAGE_ONE;
+    let haircut = |collateral: u64| collateral * ENTRY_HAIRCUT_BPS / 10_000;
+
+    // a new position: the collateral less the haircut and the fee
+    let backing = 10_000_000 - haircut(10_000_000) - 280_000;
+    assert!(world.vault.check_leverage(0, backing * 40, 0, 10_000_000, 280_000).is_ok());
+    assert!(world.vault.check_leverage(0, backing * 40 + 1, 0, 10_000_000, 280_000).is_err());
+
+    world.open(0, 20_000_000);
+    executed(&mut world, 0, 20_000_000);
+    let added = 1_000_000 - haircut(1_000_000);
+    // down to a quarter of what went in, it carries a quarter of the size
+    assert!(world.vault.check_leverage(0, (5_000_000 + added) * 40, 5_000_000, 1_000_000, 0).is_ok());
+    assert!(world.vault.check_leverage(0, (5_000_000 + added) * 40 + 1, 5_000_000, 1_000_000, 0).is_err());
+    // worth three times what went in, it carries no more than what went in does
+    assert!(world.vault.check_leverage(0, (20_000_000 + added) * 40, 60_000_000, 1_000_000, 0).is_ok());
+    assert!(world.vault.check_leverage(0, (20_000_000 + added) * 40 + 1, 60_000_000, 1_000_000, 0).is_err());
 }
 
 #[test]
@@ -659,6 +818,55 @@ fn a_claim_pays_for_no_more_tokens_than_the_vault_bought() {
     // the market pays out 50 because 40 winning tokens were sent in beforehand
     world.vault.bet_claimed(slot, true, 50_000_000);
     assert_eq!(world.vault.lost(), 30_000_000);
+    assert_eq!(world.vault.at_risk, 0);
+    assert!(world.vault.bet_of(&market(0)).is_none());
+}
+
+fn both_sides(world: &mut World, yes: u64, no: u64) -> usize {
+    world.vault.stake(0, market(0), true, 40_000_000, yes);
+    world.vault.stake(0, market(0), false, 40_000_000, no);
+    0
+}
+
+#[test]
+fn pairs_of_the_vaults_own_tokens_pay_the_stake_down() {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    let slot = both_sides(&mut world, 70_000_000, 75_000_000);
+
+    world.vault.bet_redeemed(slot, 30_000_000, 30_000_000);
+    let bet = world.vault.bets[slot];
+    assert_eq!((bet.cost, bet.yes, bet.no), (50_000_000, 40_000_000, 45_000_000));
+    assert_eq!(world.vault.at_risk, 50_000_000);
+    assert_eq!(world.vault.lost(), 0);
+
+    // the rest of the pairs; five NO are left with nothing to pair them
+    world.vault.bet_redeemed(slot, 40_000_000, 40_000_000);
+    let bet = world.vault.bets[slot];
+    assert_eq!((bet.cost, bet.yes, bet.no), (10_000_000, 0, 5_000_000));
+    assert_eq!(world.vault.lost(), 0);
+    world.vault.bet_written_off(slot);
+    assert_eq!(world.vault.lost(), 10_000_000);
+    assert_eq!(world.vault.at_risk, 0);
+}
+
+#[test]
+fn a_pair_made_with_a_token_sent_in_does_not_count() {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    world.vault.stake(0, market(0), true, 40_000_000, 70_000_000);
+    // seventy NO arrive from outside and are handed in with the vault's seventy YES
+    world.vault.bet_redeemed(0, 70_000_000, 70_000_000);
+    assert_eq!(world.vault.lost(), 40_000_000);
+    assert_eq!(world.vault.at_risk, 0);
+    assert!(world.vault.bet_of(&market(0)).is_none());
+}
+
+#[test]
+fn pairs_only_part_the_vaults_own_count_for_that_part() {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    let slot = both_sides(&mut world, 60_000_000, 20_000_000);
+    // forty NO from outside make sixty pairs, of which twenty are the vault's on both sides
+    world.vault.bet_redeemed(slot, 60_000_000, 60_000_000);
+    assert_eq!(world.vault.lost(), 60_000_000);
     assert_eq!(world.vault.at_risk, 0);
     assert!(world.vault.bet_of(&market(0)).is_none());
 }

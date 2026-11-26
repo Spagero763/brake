@@ -32,8 +32,8 @@ pub enum BrakeError {
     InvalidOracle,
     #[msg("the price is too old to value the position")]
     StaleOracle,
-    #[msg("the market is still trading; sell instead")]
-    MarketStillOpen,
+    #[msg("the price bound is too close to the market for the request to fill")]
+    SlippageTooTight,
     #[msg("the authority must keep enough to pay rent for its positions")]
     RentFloat,
     #[msg("side must be long or short")]
@@ -42,4 +42,6 @@ pub enum BrakeError {
     LockShortened,
     #[msg("arithmetic overflow")]
     Overflow,
+    #[msg("the token must have six decimals")]
+    InvalidMint,
 }

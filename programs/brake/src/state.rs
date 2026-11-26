@@ -58,8 +58,11 @@ pub struct Pending {
     pub requested_at: i64,
     /// Open: size the position should have once the request has executed.
     pub expected_size: u64,
-    /// Close: vault token balance when the request was created.
-    pub mark: u64,
+    /// Close: vault token balance when the request was created, moved since
+    /// by whatever the program itself put in or took out. It goes below zero
+    /// when more is taken out than was there, which only proceeds not yet
+    /// booked can cover.
+    pub mark: i64,
     /// Close: the most the position could fairly return. Anyone can send
     /// tokens to the vault, so what arrives is only believed up to this.
     pub cap: u64,
@@ -75,24 +78,29 @@ pub struct Seen {
     pub request_live: bool,
 }
 
-/// Value of a position at `price` after the close fee, plus a little slack
-/// for the price moving between the close request and its execution. Prices
-/// and amounts in 6 dp.
-pub fn proceeds_cap(long: bool, entry: u64, size: u64, collateral: u64, price: u64, fee_bps: u64) -> u64 {
+/// What a position is worth at `price` before anything Jupiter takes on the
+/// way out: its collateral, with the move since entry applied to its size.
+/// Prices and amounts in 6 dp.
+pub fn position_value(long: bool, entry: u64, size: u64, collateral: u64, price: u64) -> u64 {
     if entry == 0 {
         return 0;
     }
-    let size = size as u128;
-    let moved = size * price.abs_diff(entry) as u128 / entry as u128;
-    let in_profit = (price > entry) == long;
-    let value = if in_profit {
-        collateral as u128 + moved
+    let moved = size as u128 * price.abs_diff(entry) as u128;
+    let value = if (price > entry) == long {
+        collateral as u128 + moved / entry as u128
     } else {
-        (collateral as u128).saturating_sub(moved)
+        (collateral as u128).saturating_sub(moved.div_ceil(entry as u128))
     };
-    let fee = size * fee_bps as u128 / 10_000;
-    let slack = size * CLOSE_SLACK_BPS as u128 / 10_000;
-    u64::try_from(value.saturating_sub(fee) + slack).unwrap_or(u64::MAX)
+    u64::try_from(value).unwrap_or(u64::MAX)
+}
+
+/// The most a close could fairly return: the position's value less the close
+/// fee and the borrow fee it owes, plus a little slack for the price moving
+/// between the close request and its execution.
+pub fn proceeds_cap(value: u64, size: u64, close_fee: u64, borrow_fee: u64) -> u64 {
+    let slack = size as u128 * CLOSE_SLACK_BPS as u128 / 10_000;
+    let net = value.saturating_sub(close_fee).saturating_sub(borrow_fee);
+    u64::try_from(net as u128 + slack).unwrap_or(u64::MAX)
 }
 
 #[account]
@@ -137,22 +145,36 @@ impl Vault {
         self.rules.weekly_loss.saturating_sub(self.lost().saturating_add(self.at_risk))
     }
 
+    /// The lock and the limit, which every new position and every stake must pass.
     pub fn check_open(&self, now: i64, collateral: u64) -> Result<()> {
-        require!(self.pending.kind == PENDING_NONE, BrakeError::RequestPending);
         require!(!self.locked(now), BrakeError::Locked);
         require!(collateral <= self.room(), BrakeError::OverLimit);
         Ok(())
     }
 
-    /// Leverage is judged against what was put in, not against what the
-    /// position is worth now, so a losing position cannot be levered back up.
-    pub fn check_leverage(&self, slot: usize, size_usd: u64, collateral: u64) -> Result<()> {
-        let backing = self.perps[slot].cost.checked_add(collateral).ok_or(BrakeError::Overflow)?;
+    /// Leverage is judged against what backs the position: the lesser of what
+    /// was put in and what that is worth now, plus the new collateral less
+    /// what Jupiter takes from it on the way in. A losing position cannot be
+    /// levered back up, and a winning one earns no extra size.
+    pub fn check_leverage(&self, slot: usize, size_usd: u64, value: u64, collateral: u64, fee: u64) -> Result<()> {
+        let haircut = (collateral as u128 * ENTRY_HAIRCUT_BPS as u128).div_ceil(10_000) as u64;
+        let added = collateral.saturating_sub(haircut).saturating_sub(fee);
+        let backing = self.perps[slot].cost.min(value).checked_add(added).ok_or(BrakeError::Overflow)?;
         require!(
             size_usd as u128 * LEVERAGE_ONE as u128 <= backing as u128 * self.rules.max_leverage_bps as u128,
             BrakeError::OverLeverage
         );
         Ok(())
+    }
+
+    /// A pending close measures what came back as the balance less its mark,
+    /// so the mark moves with every token the program itself puts in or takes
+    /// out. An open is told from a refund without reading the balance.
+    pub fn balance_moved(&mut self, before: u64, after: u64) {
+        if self.pending.kind == PENDING_CLOSE {
+            let mark = self.pending.mark as i128 + after as i128 - before as i128;
+            self.pending.mark = mark.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+        }
     }
 
     pub fn slot_of(&self, position: &Pubkey) -> Option<usize> {
@@ -229,6 +251,19 @@ impl Vault {
         let ours = sold.min(*held);
         *held -= ours;
         let counted = if sold == 0 { 0 } else { (returned as u128 * ours as u128 / sold as u128) as u64 };
+        self.bet_returned(slot, counted);
+    }
+
+    /// `pairs` of one YES and one NO were handed in for `returned`. A pair
+    /// counts only when both of its tokens were bought by this vault.
+    pub fn bet_redeemed(&mut self, slot: usize, pairs: u64, returned: u64) {
+        let bet = &mut self.bets[slot];
+        let yes = pairs.min(bet.yes);
+        let no = pairs.min(bet.no);
+        bet.yes -= yes;
+        bet.no -= no;
+        let ours = yes.min(no);
+        let counted = if pairs == 0 { 0 } else { (returned as u128 * ours as u128 / pairs as u128) as u64 };
         self.bet_returned(slot, counted);
     }
 
@@ -315,7 +350,8 @@ impl Vault {
                     _ => {
                         if seen.sizes[slot] == 0 {
                             let cost = self.perps[slot].cost;
-                            let returned = seen.balance.saturating_sub(self.pending.mark).min(self.pending.cap);
+                            let arrived = (seen.balance as i128 - self.pending.mark as i128).max(0);
+                            let returned = u64::try_from(arrived).unwrap_or(u64::MAX).min(self.pending.cap);
                             self.book_loss(cost.saturating_sub(returned));
                             self.release(slot, cost);
                             if returned < cost / WIPEOUT_DIVISOR {

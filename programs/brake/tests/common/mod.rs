@@ -165,7 +165,7 @@ impl Side {
         }
     }
 
-    fn collateral_custody(self) -> Pubkey {
+    pub fn collateral_custody(self) -> Pubkey {
         match self {
             Side::Long => key(SOL_CUSTODY),
             Side::Short => key(USDC_CUSTODY),
@@ -372,10 +372,20 @@ impl World {
         self.svm.get_account(address).is_some_and(|a| a.lamports > 0)
     }
 
-    pub fn open_vault(&mut self, owner: &Keypair, rules: Rules) -> Result<(), String> {
-        self.vault = Pubkey::find_program_address(&[VAULT_SEED, owner.pubkey().as_ref()], &brake::id()).0;
+    /// Points every later call at the vault of `owner`, open or not.
+    pub fn use_vault(&mut self, owner: &Pubkey) {
+        self.vault = Pubkey::find_program_address(&[VAULT_SEED, owner.as_ref()], &brake::id()).0;
         self.authority = Pubkey::find_program_address(&[AUTHORITY_SEED, self.vault.as_ref()], &brake::id()).0;
         self.token = usdc_account(&self.authority);
+    }
+
+    pub fn open_vault(&mut self, owner: &Keypair, rules: Rules) -> Result<(), String> {
+        self.open_vault_in(owner, rules, key(USDC))
+    }
+
+    pub fn open_vault_in(&mut self, owner: &Keypair, rules: Rules, mint: Pubkey) -> Result<(), String> {
+        self.use_vault(&owner.pubkey());
+        self.token = token_account(&self.authority, &mint);
         let ix = Instruction::new_with_bytes(
             brake::id(),
             &brake::instruction::OpenVault { rules }.data(),
@@ -383,7 +393,7 @@ impl World {
                 owner: owner.pubkey(),
                 vault: self.vault,
                 authority: self.authority,
-                mint: key(USDC),
+                mint,
                 token: self.token,
                 token_program: TOKEN,
                 associated_token_program: ATA,
@@ -527,6 +537,7 @@ impl World {
 
     /// Asks for a SOL position funded in USDC and returns the request address.
     pub fn open(&mut self, signer: &Keypair, side: Side, size_usd: u64, collateral: u64) -> Result<Pubkey, String> {
+        self.publish();
         self.counter += 1;
         let request = jupiter::request_address(&self.position(side), self.counter, true);
         let price = self.sol_price() / 100;
@@ -730,8 +741,13 @@ impl World {
 
     /// A second mint, alike the test USDC in decimals and in who may print it.
     pub fn other_mint(&mut self) -> Pubkey {
+        self.mint_with_decimals(6)
+    }
+
+    pub fn mint_with_decimals(&mut self, decimals: u8) -> Pubkey {
         let mint = Pubkey::new_unique();
-        let account = self.svm.get_account(&key(USDC)).unwrap();
+        let mut account = self.svm.get_account(&key(USDC)).unwrap();
+        account.data[44] = decimals;
         self.svm.set_account(mint, account).unwrap();
         mint
     }
@@ -947,6 +963,29 @@ impl World {
         self.send(&[compute(), ix], signer, &[])
     }
 
+    /// Hands `pairs` YES and as many NO back to the market for a unit each.
+    pub fn bet_redeem(&mut self, signer: &Keypair, market: &Market, pairs: u64) -> Result<(), String> {
+        let (yes, no) = self.outcome_accounts(market);
+        let accounts = brake::accounts::BetRedeem {
+            owner: signer.pubkey(),
+            vault: self.vault,
+            authority: self.authority,
+            token: self.token,
+            mint: key(USDC),
+            market: market.address,
+            yes_mint: market.yes_mint,
+            no_mint: market.no_mint,
+            pool: market.pool,
+            yes,
+            no,
+            market_program: pmamm::ID,
+            token_program: TOKEN,
+        };
+        let data = brake::instruction::BetRedeem { pairs }.data();
+        let ix = Instruction::new_with_bytes(brake::id(), &data, accounts.to_account_metas(None));
+        self.send(&[ix], signer, &[])
+    }
+
     pub fn bet_write_off(&mut self, signer: &Keypair, market: &Market) -> Result<(), String> {
         let accounts =
             brake::accounts::BetWriteOff { owner: signer.pubkey(), vault: self.vault, market: market.address };
@@ -977,5 +1016,133 @@ impl World {
         let data = brake::instruction::WithdrawSol { lamports }.data();
         let ix = Instruction::new_with_bytes(brake::id(), &data, accounts.to_account_metas(None));
         self.send(&[ix], signer, &[])
+    }
+}
+
+impl World {
+    pub fn units(limit: u32) -> Instruction {
+        compute_units(limit)
+    }
+
+    pub fn next_counter(&mut self) -> u64 {
+        self.counter += 1;
+        self.counter
+    }
+
+    /// Stamps both prices with a publish time of the caller's choosing, whatever the chain clock says.
+    pub fn stamp_prices(&mut self, publish_time: i64) {
+        for oracle in [key(SOL_ORACLE), key(USDC_ORACLE)] {
+            self.set_oracle(&oracle, self.oracle_price(&oracle), publish_time);
+        }
+    }
+
+    /// Keeper instructions against the clock and the prices exactly as they stand.
+    pub fn keeper_as_is(&mut self, ixs: Vec<Instruction>) -> Result<(), String> {
+        self.svm.expire_blockhash();
+        let ixs: Vec<Instruction> = std::iter::once(compute()).chain(ixs).collect();
+        let message = Message::new_with_blockhash(&ixs, Some(&key(KEEPER)), &self.svm.latest_blockhash());
+        self.run(VersionedTransaction {
+            signatures: vec![Default::default()],
+            message: VersionedMessage::Legacy(message),
+        })
+    }
+
+    /// Fills and closes an open request without moving the clock or the prices.
+    pub fn fill_as_is(&mut self, side: Side, request: &Pubkey) -> Result<(), String> {
+        self.keeper_as_is(vec![self.increase_ix(side, request), self.close_request_ix(side, request, true)])
+    }
+
+    /// Executes and closes a close request without moving the clock or the prices.
+    pub fn exit_as_is(&mut self, side: Side, request: &Pubkey) -> Result<(), String> {
+        self.keeper_as_is(vec![self.decrease_ix(side, request), self.close_request_ix(side, request, false)])
+    }
+
+    /// The open instruction for arguments the caller picks, and the request it names.
+    pub fn open_ix(&self, signer: &Keypair, side: Side, args: PerpOpenArgs) -> (Instruction, Pubkey) {
+        self.open_ix_priced_by(signer, side, args, key(SOL_ORACLE))
+    }
+
+    /// The same against a price account of the caller's choosing.
+    pub fn open_ix_priced_by(
+        &self,
+        signer: &Keypair,
+        side: Side,
+        args: PerpOpenArgs,
+        oracle: Pubkey,
+    ) -> (Instruction, Pubkey) {
+        let request = jupiter::request_address(&self.position(side), args.counter, true);
+        let data = brake::instruction::PerpOpen { args }.data();
+        (self.request_ix(signer, side, request, oracle, data), request)
+    }
+
+    /// Sixteen bytes of any account, as the number Jupiter keeps there.
+    pub fn u128_at(&self, address: &Pubkey, at: usize) -> u128 {
+        let account = self.svm.get_account(address).expect("account missing");
+        u128::from_le_bytes(account.data[at..at + 16].try_into().unwrap())
+    }
+
+    /// The close instruction for arguments the caller picks, and the request it names.
+    pub fn close_ix(&self, signer: &Keypair, side: Side, args: PerpCloseArgs) -> (Instruction, Pubkey) {
+        let request = jupiter::request_address(&self.position(side), args.counter, false);
+        let data = brake::instruction::PerpClose { args }.data();
+        (self.request_ix(signer, side, request, key(SOL_ORACLE), data), request)
+    }
+
+    pub fn position_u64(&self, side: Side, at: usize) -> u64 {
+        self.position_field(side, at)
+    }
+
+    pub fn usdc_mint() -> Pubkey {
+        key(USDC)
+    }
+
+    /// Someone else hands the market equal numbers of YES and NO and takes that much collateral out.
+    pub fn outside_redeem_pair(&mut self, holder: &Keypair, market: &Market, pairs: u64) -> Result<(), String> {
+        let who = holder.pubkey();
+        let mut data = vec![157, 102, 125, 192, 31, 48, 165, 114];
+        data.extend_from_slice(&pairs.to_le_bytes());
+        let accounts = vec![
+            AccountMeta::new(who, true),
+            ro(market.address),
+            ro(market.mint),
+            rw(market.yes_mint),
+            rw(market.no_mint),
+            rw(market.pool),
+            rw(token_account(&who, &market.yes_mint)),
+            rw(token_account(&who, &market.no_mint)),
+            rw(token_account(&who, &market.mint)),
+            ro(TOKEN),
+        ];
+        self.send(&[Instruction::new_with_bytes(pmamm::ID, &data, accounts)], holder, &[])
+    }
+
+    /// The creator, the market's only liquidity provider, takes all of it back as outcome tokens.
+    pub fn maker_withdraws_liquidity(&mut self, market: &Market) -> Result<(), String> {
+        self.advance(1);
+        let maker = self.maker.insecure_clone();
+        let who = maker.pubkey();
+        let position = Pubkey::find_program_address(&[b"lp", market.address.as_ref(), who.as_ref()], &pmamm::ID).0;
+        let shares = self.svm.get_account(&position).expect("no liquidity position").data[72..88].to_vec();
+        let open = |mint: &Pubkey| {
+            spl_associated_token_account_interface::instruction::create_associated_token_account_idempotent(
+                &who, &who, mint, &TOKEN,
+            )
+        };
+        let mut data = vec![149, 158, 33, 185, 47, 243, 253, 31];
+        data.extend_from_slice(&shares);
+        let accounts = vec![
+            AccountMeta::new(who, true),
+            rw(market.address),
+            ro(market.mint),
+            rw(market.yes_mint),
+            rw(market.no_mint),
+            rw(position),
+            rw(token_account(&who, &market.yes_mint)),
+            rw(token_account(&who, &market.no_mint)),
+            ro(TOKEN),
+        ];
+        let withdraw = Instruction::new_with_bytes(pmamm::ID, &data, accounts);
+        let ixs = [compute_units(MARKET_UNITS), open(&market.yes_mint), open(&market.no_mint), withdraw];
+        self.send(&ixs, &maker, &[])
     }
 }

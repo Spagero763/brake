@@ -19,16 +19,24 @@ const CLOSE_REQUEST: [u8; 8] = [122, 130, 33, 18, 211, 44, 161, 58];
 
 const POSITION_DISCRIMINATOR: [u8; 8] = [170, 188, 143, 228, 122, 64, 247, 208];
 const POSITION_OWNER: usize = 8;
+const POSITION_COLLATERAL_CUSTODY: usize = 104;
 const POSITION_UPDATE_TIME: usize = 144;
 const POSITION_SIDE: usize = 152;
 const POSITION_PRICE: usize = 153;
 const POSITION_SIZE_USD: usize = 161;
 const POSITION_COLLATERAL_USD: usize = 169;
-const POSITION_LEN: usize = 177;
+const POSITION_INTEREST_SNAPSHOT: usize = 185;
+const POSITION_LEN: usize = 201;
 
 const CUSTODY_DISCRIMINATOR: [u8; 8] = [1, 184, 48, 81, 93, 131, 63, 145];
+const CUSTODY_IMPACT_SCALAR: usize = 151;
+const CUSTODY_CUMULATIVE_INTEREST: usize = 262;
+const CUSTODY_OPEN_FEE_BPS: usize = 296;
 const CUSTODY_CLOSE_FEE_BPS: usize = 304;
 const CUSTODY_ORACLE: usize = 384;
+
+/// Jupiter keeps its running interest rate per unit of size at this scale.
+const INTEREST_SCALE: u128 = 1_000_000_000;
 
 pub const ORACLE_PROGRAM: Pubkey = pubkey!("DoVEsk76QybCEHQGzkvYPWLQu9gzNoZZZt3TPiL597e");
 const FEED_DISCRIMINATOR: [u8; 8] = [112, 249, 139, 217, 215, 208, 249, 54];
@@ -64,13 +72,23 @@ fn u64_at(data: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes)
 }
 
+fn u128_at(data: &[u8], at: usize) -> u128 {
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&data[at..at + 16]);
+    u128::from_le_bytes(bytes)
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Position {
+    pub collateral_custody: Pubkey,
     pub update_time: i64,
     pub side: u8,
     pub price: u64,
     pub size_usd: u64,
     pub collateral_usd: u64,
+    /// The collateral custody's running interest rate when the position last
+    /// settled what it owed.
+    pub interest_snapshot: u128,
 }
 
 /// A position as Jupiter holds it, or all zeroes when the account does not
@@ -83,31 +101,90 @@ pub fn read_position(account: &AccountInfo, owner: &Pubkey) -> Result<Position> 
     require!(data.len() >= POSITION_LEN, BrakeError::InvalidPosition);
     require!(data[..8] == POSITION_DISCRIMINATOR, BrakeError::InvalidPosition);
     require!(data[POSITION_OWNER..POSITION_OWNER + 32] == owner.to_bytes(), BrakeError::InvalidPosition);
+    let mut collateral_custody = [0u8; 32];
+    collateral_custody.copy_from_slice(&data[POSITION_COLLATERAL_CUSTODY..POSITION_COLLATERAL_CUSTODY + 32]);
     Ok(Position {
+        collateral_custody: Pubkey::new_from_array(collateral_custody),
         update_time: u64_at(&data, POSITION_UPDATE_TIME) as i64,
         side: data[POSITION_SIDE],
         price: u64_at(&data, POSITION_PRICE),
         size_usd: u64_at(&data, POSITION_SIZE_USD),
         collateral_usd: u64_at(&data, POSITION_COLLATERAL_USD),
+        interest_snapshot: u128_at(&data, POSITION_INTEREST_SNAPSHOT),
     })
+}
+
+/// The borrow fee a position owes: what the custody holding its collateral
+/// has charged per unit of size since the position last settled up. The
+/// custody moves its rate only when someone trades on it, so this can trail
+/// what a close will take by whatever has accrued since the last trade.
+pub fn borrow_fee(collateral_custody: &AccountInfo, position: &Position) -> Result<u64> {
+    require_keys_eq!(collateral_custody.key(), position.collateral_custody, BrakeError::WrongAccount);
+    require!(collateral_custody.owner == &ID, BrakeError::WrongAccount);
+    let data = collateral_custody.try_borrow_data()?;
+    require!(data.len() >= CUSTODY_CUMULATIVE_INTEREST + 16, BrakeError::WrongAccount);
+    require!(data[..8] == CUSTODY_DISCRIMINATOR, BrakeError::WrongAccount);
+    let accrued = u128_at(&data, CUSTODY_CUMULATIVE_INTEREST).saturating_sub(position.interest_snapshot);
+    let fee = accrued.checked_mul(position.size_usd as u128).ok_or(BrakeError::Overflow)? / INTEREST_SCALE;
+    Ok(u64::try_from(fee).unwrap_or(u64::MAX))
 }
 
 pub struct Market {
     /// Price Jupiter trades this market at, in 6 dp.
     pub price: u64,
-    pub close_fee_bps: u64,
+    open_fee_bps: u64,
+    close_fee_bps: u64,
+    impact_scalar: u64,
+}
+
+impl Market {
+    /// Jupiter's fee on `size`: the flat rate plus a price impact rate that
+    /// grows with the size traded, rounded up to a whole basis point.
+    fn fee(&self, size: u64, flat_bps: u64) -> u64 {
+        let size = size as u128;
+        let impact_bps = match self.impact_scalar {
+            0 => 0,
+            scalar => (size * 10_000).div_ceil(scalar as u128),
+        };
+        let fee = (size * (flat_bps as u128 + impact_bps)).div_ceil(10_000);
+        u64::try_from(fee).unwrap_or(u64::MAX)
+    }
+
+    pub fn open_fee(&self, size: u64) -> u64 {
+        self.fee(size, self.open_fee_bps)
+    }
+
+    pub fn close_fee(&self, size: u64) -> u64 {
+        self.fee(size, self.close_fee_bps)
+    }
+
+    /// Whether `bound`, the worst price a request accepts, leaves a keeper
+    /// room to fill it: a buy must tolerate a price above the market by the
+    /// margin, a sell one below it.
+    pub fn fillable(&self, buying: bool, bound: u64) -> bool {
+        let margin = (self.price as u128 * crate::constants::MIN_SLIPPAGE_BPS as u128).div_ceil(10_000);
+        if buying {
+            bound as u128 >= self.price as u128 + margin
+        } else {
+            bound as u128 <= (self.price as u128).saturating_sub(margin)
+        }
+    }
 }
 
 /// The feed is the one the custody itself names, so a caller cannot
 /// substitute another.
 pub fn read_market(custody: &AccountInfo, feed: &AccountInfo, now: i64) -> Result<Market> {
     require!(custody.owner == &ID, BrakeError::InvalidOracle);
-    let close_fee_bps = {
+    let (open_fee_bps, close_fee_bps, impact_scalar) = {
         let data = custody.try_borrow_data()?;
         require!(data.len() >= CUSTODY_ORACLE + 32, BrakeError::InvalidOracle);
         require!(data[..8] == CUSTODY_DISCRIMINATOR, BrakeError::InvalidOracle);
         require!(data[CUSTODY_ORACLE..CUSTODY_ORACLE + 32] == feed.key().to_bytes(), BrakeError::InvalidOracle);
-        u64_at(&data, CUSTODY_CLOSE_FEE_BPS)
+        (
+            u64_at(&data, CUSTODY_OPEN_FEE_BPS),
+            u64_at(&data, CUSTODY_CLOSE_FEE_BPS),
+            u64_at(&data, CUSTODY_IMPACT_SCALAR),
+        )
     };
     require!(feed.owner == &ORACLE_PROGRAM, BrakeError::InvalidOracle);
     let data = feed.try_borrow_data()?;
@@ -124,7 +201,7 @@ pub fn read_market(custody: &AccountInfo, feed: &AccountInfo, now: i64) -> Resul
         Some(price / 10u128.pow(shift.unsigned_abs()))
     };
     let price = scaled.and_then(|p| u64::try_from(p).ok()).ok_or(BrakeError::Overflow)?;
-    Ok(Market { price, close_fee_bps })
+    Ok(Market { price, open_fee_bps, close_fee_bps, impact_scalar })
 }
 
 pub fn request_live(account: &AccountInfo) -> bool {

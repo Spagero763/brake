@@ -31,8 +31,23 @@ pub const CLOSE_SLACK_BPS: u64 = 10;
 
 pub const MAX_PRICE_AGE: i64 = 60;
 
+/// Least distance a request's price bound must keep from the market on the
+/// side that lets a keeper fill it. A request that cannot fill can be parked.
+#[constant]
+pub const MIN_SLIPPAGE_BPS: u64 = 50;
+
 #[constant]
 pub const LEVERAGE_ONE: u32 = 10_000;
+
+/// Share of new collateral allowed for what it loses on the way into a
+/// position besides the open fee: the swap into the token a long holds, and
+/// a dollar token trading under a dollar.
+#[constant]
+pub const ENTRY_HAIRCUT_BPS: u64 = 20;
+
+/// The leverage check and the close cap compare token amounts with Jupiter's
+/// six decimal dollar figures.
+pub const TOKEN_DECIMALS: u8 = 6;
 
 /// Lamports the authority keeps to pay rent for position and request accounts.
 #[constant]
