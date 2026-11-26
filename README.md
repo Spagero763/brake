@@ -20,18 +20,18 @@ As `programs/brake/src/state.rs` implements them.
 - a close that returned less than a tenth of what was put in, which includes a position liquidated while its close was waiting;
 - an add that filled after the position under it had been liquidated.
 
-While locked, `perp_open` and `bet_buy` fail with `Locked`. `perp_close`, `bet_sell`, `bet_claim`, `cancel_request` and `withdraw` never read the lock or the limit. The owner can make the lock longer with `pause` and cannot make it shorter. A lost bet does not lock.
+While locked, `perp_open` and `bet_buy` fail with `Locked`. `perp_close`, `bet_sell`, `bet_redeem`, `bet_claim`, `bet_write_off`, `cancel_request` and `withdraw` never read the lock or the limit. The owner can make the lock longer with `pause` and cannot make it shorter. A lost bet does not lock.
 
 **3. Tightening is instant, loosening takes 72 hours.** When `set_rules` asks for a higher limit or a higher leverage cap, the rules in force become the lower of old and new in each field at once, and the requested rules are queued. They take effect at the first instruction that touches the vault 72 hours or more later. Rules that loosen nothing apply in the same transaction and cancel anything queued. A second loosening request replaces the first and restarts the wait.
 
-The rules struct has one more field, a leverage cap. Position size after a trade may not exceed the cap times the collateral put in and not yet returned. It is judged against what was put in, not what the position is worth now, so a losing position cannot be levered back up.
+The rules struct has one more field, a leverage cap. Position size after a trade may not exceed the cap times what backs the position. For a new position that is the collateral, less Jupiter's open fee on the size and less 20 bps of the collateral for what the way in costs besides (the swap into SOL on a long, USDC priced under a dollar). For an add it is that, plus the lesser of what was already put in and what the position is worth at Jupiter's price now. So a losing position cannot be levered back up, a winning one earns no extra size, and a position opened at the cap is not recorded by Jupiter above it.
 
 **An optional second key.** The owner can name a `trader` key. It may call `perp_open`, `perp_close` and `cancel_request`, inside the same rules, and nothing else.
 
 | Instruction | Owner | Second key | Anyone |
 |---|---|---|---|
 | `perp_open`, `perp_close`, `cancel_request` | yes | yes | no |
-| `bet_buy`, `bet_sell`, `bet_claim`, `bet_write_off` | yes | no | no |
+| `bet_buy`, `bet_sell`, `bet_redeem`, `bet_claim`, `bet_write_off` | yes | no | no |
 | `withdraw`, `withdraw_sol` | yes | no | no |
 | `set_rules`, `set_trader`, `pause` | yes | no | no |
 | `deposit`, `settle` | yes | yes | yes |
@@ -60,15 +60,27 @@ Every trade instruction (`perp_open`, `perp_close`, `bet_buy`, `bet_sell`, `bet_
 
 If reconciling learned anything, the instruction emits `Settled`, saves the new state and returns `Ok` without trading. The caller asks again and is judged against the new books. The reason is that a failed transaction saves nothing: an instruction that found a liquidation and then failed the trade with `Locked` would throw the lock away with it.
 
+`bet_redeem` and `bet_write_off` are passed no positions and reconcile nothing. They are ways out that touch only the bet, and they must keep working if Jupiter's position layout ever stops being readable.
+
 `settle` does the same reconciliation with no trade attached, and anyone may call it. It can only record what already happened. `cancel_request` withdraws a request no keeper picked up, once Jupiter allows it (45 seconds after the request).
 
-One request can be pending at a time. While one is, `deposit`, `withdraw`, `withdraw_sol`, `bet_buy`, `bet_sell` and `bet_claim` are refused, because the vault's token balance is the yardstick for a pending close and must not be moved by the program itself.
+One request can be pending at a time. While one is, a second `perp_open` or `perp_close` is refused with `RequestPending`, and so is `withdraw_sol`. Nothing else waits. `deposit`, `withdraw`, `bet_buy`, `bet_sell`, `bet_redeem` and `bet_claim` go through, and the limit still counts the collateral of a request not yet filled.
+
+That needs one piece of bookkeeping. A pending close is measured by the vault's token balance: what came back is the balance at settlement less a mark taken when the close was requested. So every instruction that moves the balance itself moves the mark by exactly what it moved, up for a deposit and for money a bet returns, down for a withdrawal and a stake. The mark is signed, because an owner can withdraw the proceeds of a close before anyone has settled it. A pending open needs none of this. It is told from a refund without reading the balance.
+
+### A request has to be fillable
+
+`perp_open` and `perp_close` pass the caller's worst acceptable price to Jupiter. A bound the market has not reached would leave a request no keeper can execute, standing for 45 seconds at a time, and a close parked like that over a liquidation was the worst finding of the review. So the program reads Jupiter's price for the market (the feed the custody account names, at most 60 seconds old) and refuses a bound with less than 50 bps to spare on the side that fills, with `SlippageTooTight`: a buy (opening a long, closing a short) must accept the price plus 50 bps or more, a sell the price less 50 bps or lower.
+
+An open is refused when that price cannot be read or is stale. A close is not, because a close must never depend on anything but Jupiter taking it. When the price cannot be read, the close goes out with no check on its bound and a cap of zero: nothing it returns is counted, the whole cost is booked as lost and the lock applies. The caller picks the feed account that is passed, so a caller can also choose this mode. It only ever counts more loss.
 
 ### How a bet is counted
 
 A buy is checked against the room like an open. The swap on the pm-AMM runs inside the same instruction, so the program sees the result at once: what left the token account is the stake, and the outcome tokens that arrived are recorded as bought by this vault.
 
-A sale pays the stake down. A claim on a resolved market pays one unit per winning token. When none of the vault's own tokens in a market are left, whatever stake has not come back is booked as lost. The stake is the most a bet can lose, so no price is needed at any point.
+A sale pays the stake down. A claim on a resolved market pays one unit per winning token. `bet_redeem` hands pairs of one YES and one NO back to the market, which pays one unit per pair in any state: trading, ended, resolved or never resolved. When none of the vault's own tokens in a market are left, whatever stake has not come back is booked as lost. The stake is the most a bet can lose, so no price is needed at any point.
+
+`bet_write_off` books what is left of a stake as lost at any time, whether or not the market has ended. It is for a stake that cannot be got out: a market its creator never resolves, or one whose liquidity was withdrawn with years left to run. The loss is dated the day it is written off and ages out like any other. The tokens stay where they are, and anything they pay later is not counted.
 
 Bets are for the owner only. A market's creator sets its odds and names its outcome, so a second key that could bet could move the vault's money to itself through a market of its own making.
 
@@ -79,8 +91,9 @@ A token account accepts transfers from anyone. So does an outcome token account.
 So no balance a stranger can add to is ever read, on its own, as proceeds. What replaces it in each place:
 
 - **Fill or refund of an open.** Both make the request account disappear. A refund returns the collateral, which a top-up could imitate. The program reads the position's `update_time` instead: Jupiter stamps the position when it fills a request and leaves it alone when it refunds one. Stamped after the request means filled, and the collateral stays at risk. Both behaviours are tested against Jupiter's binary.
-- **Proceeds of a close.** These do arrive as a balance change, so they are believed only up to a cap. The cap is fixed when the close is requested: the position's value at Jupiter's own price for that market (the feed the custody account names, at most 60 seconds old), less the close fee, plus 10 bps of size for price movement before the keeper executes. Whatever arrives above the cap is not counted.
-- **Bets.** The vault tracks how many YES and NO tokens it bought itself. When a sale includes tokens someone else sent in, only the vault's share of the proceeds is counted. A claim counts at most one unit per tracked winning token.
+- **Proceeds of a close.** These do arrive as a balance change, so they are believed only up to a cap. The cap is fixed when the close is requested: the position's value at Jupiter's own price for that market (the feed the custody account names, at most 60 seconds old), less the close fee, less the borrow fee the position owes by the custody's own counter, plus 10 bps of size for price movement before the keeper executes. Whatever arrives above the cap is not counted. When the price cannot be read the cap is zero.
+- **Bets.** The vault tracks how many YES and NO tokens it bought itself. When a sale includes tokens someone else sent in, only the vault's share of the proceeds is counted. A claim counts at most one unit per tracked winning token. A redeemed pair counts only when both of its tokens are tracked.
+- **Anything the program moves itself.** A deposit, a withdrawal, a stake or a bet's return inside a pending close moves the close's mark by the same amount, so none of it can pass for proceeds or hide them. A deposit made through the program is not a top-up.
 
 The cap bounds this problem. It does not remove it. See the known limits.
 
@@ -88,18 +101,20 @@ The cap bounds this problem. It does not remove it. See the known limits.
 
 ### Proven
 
-**68 Rust tests in three files, and 17 checks on the replay engine.** All pass on the current build.
+**104 Rust tests in four files, and 17 checks on the replay engine.** All pass on the current build.
 
-`tests/jupiter.rs` (29) and `tests/predict.rs` (22) run in LiteSVM 0.15.0. They load the built `brake.so` beside the Jupiter Perps and pm-AMM program binaries dumped from mainnet and not modified, with nine mainnet accounts as they stood when fetched: Jupiter's perpetuals, pool, SOL and USDC custodies, their token accounts, the two price accounts, and the USDC mint. The stand-ins in these tests are:
+`tests/jupiter.rs` (34), `tests/predict.rs` (29) and `tests/review.rs` (13) run in LiteSVM 0.15.0. They load the built `brake.so` beside the Jupiter Perps and pm-AMM program binaries dumped from mainnet and not modified, with nine mainnet accounts as they stood when fetched: Jupiter's perpetuals, pool, SOL and USDC custodies, their token accounts, the two price accounts, and the USDC mint. The stand-ins in these tests are:
 
 - signature checks are off, so that Jupiter's own keeper key (`DFZcDnmEYNUK1khquZzx5dQYiEyjJ3N5STqaDVLZ88ZU`) can be named as the signer of keeper instructions;
 - the USDC mint authority is a test key;
 - the price and publish time of the two price accounts are written directly, and the clock is set by the test;
 - prediction markets are created, seeded and resolved by a test key.
 
-Among the things these show: a position owned by the authority and booked at risk; opens over the limit and over the leverage cap refused; a liquidation booked in full with a lock, and a close still accepted; a trade that finds a liquidation saving the lock and not trading; requests that are turned down or expire leaving nothing at risk, lost or locked; Jupiter refusing to fill in the same second as the request, stamping the position on a fill and on a liquidation, and leaving the stamp alone on a refund; a top-up after a fill not passing for a refund; a top-up after a losing close hiding no more than its bound; a liquidation while a close waits; a stale price and another market's price refused; loosening refused at 72 hours less one second and accepted at 72 hours; a bet and a position sharing one limit; tokens sent in before a losing sale or claim not shrinking the loss.
+Among the things these show: a position owned by the authority and booked at risk; opens over the limit and over the leverage cap refused; a liquidation booked in full with a lock, and a close still accepted; a trade that finds a liquidation saving the lock and not trading; requests that are turned down or expire leaving nothing at risk, lost or locked; Jupiter refusing to fill in the same second as the request, stamping the position on a fill and on a liquidation, and leaving the stamp alone on a refund; a top-up after a fill not passing for a refund; a top-up after a losing close hiding no more than its bound; a liquidation while a close waits; loosening refused at 72 hours less one second and accepted at 72 hours; a bet and a position sharing one limit; tokens sent in before a losing sale or claim not shrinking the loss.
 
-`tests/accounting.rs` (17) uses no chain. It drives the program's own `Vault` methods inside a small model that plays the parts the program cannot see (keepers filling, refunding and liquidating, strangers sending tokens in, time passing) and keeps its own record of what was really lost. Four of the tests are random walks, 11,000 walks and 4.6 million steps in all:
+And since the review: a price bound one unit inside the 50 bps margin refused on open and on close for both sides, and one at the margin filled by Jupiter; an open refused against a stale price or another market's; a close against either going through with a cap of zero and booking the whole cost; a deposit, a withdrawal, a stake, a sale, a claim and a redemption inside a pending close each leaving the booked loss exact, to the unit; proceeds withdrawn before they were settled still counted; the cap matching Jupiter's own two counters for the borrow fee after 14 days, for a long and a short; a vault opening over a token account a stranger created first, and refused for a token of five or nine decimals; pairs redeemed in a market past its end that nobody resolved; pairs made with tokens sent in paying nothing down; a stake written off while its market still trades; an add to a position 15% down refused at a size the old check allowed; a position opened at the cap recorded by Jupiter under it.
+
+`tests/accounting.rs` (28) uses no chain. It drives the program's own `Vault` methods inside a small model that plays the parts the program cannot see (keepers filling, refunding and liquidating, strangers sending tokens in, time passing) and keeps its own record of what was really lost. Four of the tests are random walks, 11,000 walks and 4.6 million steps in all:
 
 | Walk | Walks x steps | What is checked |
 |---|---|---|
@@ -108,9 +123,9 @@ Among the things these show: a position owned by the authority and booked at ris
 | With rule changes | 2,000 x 400 | no open is accepted under a limit looser than the loosest one asked for at least 72 hours earlier |
 | Every span | 1,000 x 600 | for each loss, the seven days ending at that loss are within the limit |
 
-In every walk, no trade is accepted over the limit or inside a lock. The honest walk fails itself unless it saw more than 10,000 accepted trades, 10,000 refusals and 10,000 losses. These walks test the bookkeeping against a model of Jupiter, not against Jupiter. The LiteSVM tests are what tie the model to the venue.
+Every walk also deposits, withdraws (a quarter of the time everything, proceeds not yet settled included), stakes and sells while a close is pending, moving the mark through the same method the instructions call. In every walk, no trade is accepted over the limit or inside a lock. The honest walk fails itself unless it saw more than 10,000 accepted trades, 10,000 refusals and 10,000 losses. These walks test the bookkeeping against a model of Jupiter, not against Jupiter. The LiteSVM tests are what tie the model to the venue.
 
-**An end-to-end run on a local chain.** `pnpm e2e` drives a fresh vault through the SDK against a local validator and the local keeper. The last recorded run, trimmed:
+**An end-to-end run on a local chain.** `pnpm e2e` drives a fresh vault through the SDK against a local validator and the local keeper. The last recorded run was on the build before the review fixes and has not been repeated on this one. Trimmed:
 
 ```
 vault opened: may lose 100.00 USDC in any seven days, leverage up to 50x
@@ -133,29 +148,42 @@ bet sold; getting out is never blocked by the lock
 - **The local chain is a copy with stand-ins.** Jupiter Perps is the mainnet binary with 32 bytes changed: the first of its hardcoded keeper keys, at offset 2,417,152, is replaced by a local key. Prices are written by hand through a 26 line stub loaded at the oracle program's address; the local keeper either mirrors the mainnet feeds every two seconds or holds a price it was told to. USDC is the mainnet mint account with the local key as its mint authority. The pool and custodies are a snapshot, frozen when fetched. Prediction markets are created, seeded and resolved by a local key. The pm-AMM and token metadata programs are unmodified dumps.
 - **Jupiter's keepers have never served this program.** That they serve program-owned accounts at all rests on other programs' transactions on mainnet. One example: in `4mEbeSWUe9rGNvbeJSs3WtEb8s6Ka8NRPiaAosgAR7ZkriuZBm97tSY8SZWC89UR8DdKDMZnpDhPrMcsZE76rfax` the vault program named above creates an increase request by cross-program call, and in `39aPcnvgTQD8TvGjuM2m62V3QjMVBcJT6QsYZKbt2brj5iKEY7DGYQX691ZadkPDYb9N4ZiPw8eRTcPT24kFzxsL`, three seconds later, Jupiter's keeper fills it. The keepers are off chain and closed. Nothing obliges them to serve a new program.
 - **The program depends on layouts Jupiter can change.** It reads Jupiter's position, custody and price accounts and the pm-AMM market account at fixed byte offsets, and builds its calls by hand from fixed discriminators (`jupiter.rs`, `pmamm.rs`). Jupiter Perps is closed source and upgradeable. If a layout moves, Brake reads the wrong bytes. It checks owners, discriminators and lengths, not meaning.
-- **Nothing is audited.** Nobody outside has reviewed the program. A line-by-line review is in progress and its open items are listed below.
+- **Nothing is audited.** An adversarial review was run and its findings were fixed or accepted, as set out under [Review](#review). A review is not an audit, and nobody has reviewed the fixes.
 
 ### Known limits
 
 - **Another wallet goes around everything.** Brake binds an account, not a person. The owner can also withdraw at any time. The limit is on what the account can lose, not on what can be taken out and lost elsewhere.
-- **A top-up timed inside a close can hide part of a loss.** Tokens sent to the vault between a close request and its settlement count as proceeds up to the cap. In the ordinary case that hides at most the gap between the cap and what the close really paid: the 10 bps of size, plus what Jupiter takes that the cap does not model (the swap back to USDC on a long, price impact, borrow fee owed). In the one case tested the gap was under 25 bps of size. The cap takes no account of accrued borrow fees, which grow with time held, so for a position held long the gap is wider than that.
-- **If a liquidation lands while the close waits, the gap is the whole cap.** The close returns nothing, and a top-up can then pass for everything the position was worth when the close was requested. If it brings the counted return to a tenth of the cost or more, the lock is avoided too. Without a top-up this case books the whole cost and locks.
+- **A top-up timed inside a close can hide part of a loss.** Tokens sent straight to the vault's token account between a close request and its settlement count as proceeds up to the cap. A `deposit` does not: it moves the mark. In the ordinary case a top-up hides at most the gap between the cap and what the close really paid: the 10 bps of size, plus what Jupiter takes that the cap does not model, which is the swap back to USDC on a long and whatever borrow fee has accrued since the custody's counter last moved. Measured on a long and a short of 500 on 20 of collateral, held 14 days and closed at an unchanged price, the cap was above the proceeds by 0.52 and 0.50 USDC, which is 10.4 and 10.0 bps of size and the same as for a close made at once. With the borrow fee left out, as it was before the review, the long's gap was 3.15.
+- **The borrow fee in the cap is as old as the custody's last trade.** Jupiter moves a custody's counter only when someone trades on it. On the live SOL and USDC custodies that is every few seconds. On a custody nobody trades on, the fee accrued since its last trade is missing from the cap. In the test snapshot, where nothing else trades unless a test makes it, that left the cap of the 14 day long above its proceeds by more than 3 USDC.
+- **If a liquidation lands in the seconds a close waits, the gap is the whole cap.** A close can no longer be parked: its bound has to be one a keeper fills, so it stands for the second or two a keeper takes and not for as long as its owner likes. Inside that window the old case remains. The close returns nothing, and a top-up can pass for everything the position was worth when the close was requested. If it brings the counted return to a tenth of the cost or more, the lock is avoided too. Without a top-up this case books the whole cost and locks. If Jupiter's keepers were slow, the window is as long as they take, up to the 45 seconds after which the request can be cancelled.
+- **When the price cannot be read, a close is booked as a total loss.** The close is sent with no check on its bound and a cap of zero. The whole cost is booked as lost and the vault locks, even if the close then pays in full. That overstates the loss, which is the direction the books are allowed to be wrong in. Whoever sends the close picks the feed account, so the owner or the second key can bring this on by passing the wrong one. A close sent this way may also be one no keeper fills. It then stands until `cancel_request` is allowed, and holds back other opens and closes meanwhile.
 - **One case overstates a loss.** If a position is being closed for less than was put in, and the price moves in its favour by more than the 10 bps between the close request and its execution, proceeds above the cap are not counted. The booked loss is then larger than the real one.
-- **The second key is perps only.** The reason is given above: whoever creates a market controls its outcome. The second key can still lose up to the limit in any seven days, and it can hold a request pending, which blocks deposits and withdrawals until the request is filled or cancelled.
-- **An unresolved market holds its stake.** Trading on a pm-AMM market stops at its end time and only its creator can resolve it. Until he does, the market takes neither a sale nor a claim, and the stake stays at risk. After the end time the owner can call `bet_write_off`, which books the whole stake as lost so it can age out. If the market later resolves in the vault's favour the claim still pays, and the booked loss stays booked.
-- **Every perps action is two transactions.** A request, then a keeper's fill a few seconds later. A request can be turned down or expire after 45 seconds, and then has to be refunded by a keeper or withdrawn with `cancel_request`. Nothing else can be done with the vault while it waits. A close also needs Jupiter's price to be at most 60 seconds old.
-- **Smaller ones.** Positions close whole; there is no partial close, no collateral top-up and no stop order. Six positions and four markets at most. One vault per owner key, and no instruction to close it. The SDK and the site trade the SOL market only.
+- **The second key is perps only.** The reason is given above: whoever creates a market controls its outcome. The second key can still lose up to the limit in any seven days. It can hold a request pending, which makes the owner's own open or close wait, and nothing else. Its opens must be fillable, so each stands for seconds. Its closes can be sent in the mode above and stand for 45. `set_trader` never waits, so the owner can remove the key at any moment.
+- **A close that finds a liquidation does not close.** When `perp_close`, `bet_sell` or `bet_claim` finds something to reconcile, it saves it, emits `Settled` and returns without acting, like an open. A caller that sends one close and trusts the result leaves the position open. Read the event and ask again.
+- **An unresolved market holds what cannot be paired.** Trading on a pm-AMM market stops at its end time and only its creator can resolve it. Until he does, the market takes neither a sale nor a claim. Pairs still redeem. Tokens on one side only stay at risk until the owner writes the stake off. If the market later resolves in the vault's favour the claim still pays, and the booked loss stays booked.
+- **A stray outcome token pins rent.** One outcome token sent to the authority by anyone keeps both outcome accounts of that market open after the vault's own exit, about 0.004 SOL, unless the market resolves and a claim burns it. Tokens left behind by a write-off do the same.
+- **Every perps action is two transactions.** A request, then a keeper's fill a few seconds later. A request can be turned down or expire after 45 seconds, and then has to be refunded by a keeper or withdrawn with `cancel_request`. No other open or close can be made while it waits. An open needs Jupiter's price to be at most 60 seconds old.
+- **Smaller ones.** Positions close whole; there is no partial close, no collateral top-up and no stop order. Six positions and four markets at most. One vault per owner key, and no instruction to close it, so the rent of the vault and its token account stays there and the token chosen at `open_vault` is the token for good. The token must have six decimals but need not be USDC. Jupiter keeps a position account after a full close, so that rent does not come back either. The 20 bps the leverage check sets aside for the way into a position is an allowance, not a reading: the swap into SOL cost 11.6 bps of collateral in the cases tested, and if it ever cost more than 20, Jupiter would record a position opened at the cap slightly above it. `pause` takes any time, however far off, and cannot be undone. A sale or claim that somehow took money out of the vault would be counted as returning zero, not refused. The SDK and the site trade the SOL market only.
 
-### Open items from the review in progress
+## Review
 
-These come from reading the code. None has been run yet, so each is a suspicion, not a finding.
+An adversarial review of the program was run against the Jupiter Perps and pm-AMM binaries, with a test proving each finding. `tests/review.rs` holds those tests. Each now asserts the fixed behaviour or, where a finding was accepted, the limit as it stands.
 
-1. **A fill in the same second as the request would be booked as a refund.** The fill test is "stamped later than the request". Jupiter refused a same-second fill in the case tested. Whether a price stamped ahead of the chain clock lets one through is not settled. If it does, collateral in a live position would stop counting as at risk.
-2. **`open_vault` can be blocked for a chosen wallet.** It creates the authority's token account with `init`, and anyone can create that account first.
-3. **A pending request freezes deposits, withdrawals, sales and claims.** If Jupiter stopped accepting a cancel from an owner, or changed the position layout, a pending request could not be cleared.
-4. **`perp_close` fails when the price cannot be read**, although the price is only needed for the cap. A stale feed or a layout change would block exits that Jupiter itself would still take.
-5. **The close cap ignores accrued borrow fees**, as said above.
-6. **Smaller.** The mint is not restricted to USDC, and the leverage check and the cap assume a six decimal dollar token. The leverage check uses collateral sent, before Jupiter's fees, so the leverage Jupiter records is slightly above the cap. A sale or claim that somehow took money out would be counted as returning zero, not refused. After a write-off of a market that never resolves, the rent of the two outcome accounts cannot be recovered. A client that ignores the `Settled` event will believe a trade was placed when the instruction only reconciled.
+- **Critical: none.** No way was found for a stranger or the second key to take money out, change a rule, shorten a lock or book a loss that did not happen.
+- **High: two, both fixed.** A close no keeper could fill could be parked over a liquidation, so that a top-up erased the loss and the lock with it. Requests must now be fillable. The close cap left out the borrow fee the position owed, which grows with time held and has no ceiling. The cap now subtracts it.
+- **Medium: five, all fixed.** `open_vault` could be blocked for a chosen wallet by creating its token account first. A pending request, the second key's included, held back deposits, withdrawals, bet sales and claims. Pairs held in a market that never resolves could not be redeemed. A stake in a market drained of liquidity could not be written off before an end time that may be decades away. Every close failed when the price could not be read.
+- **Low: five, two fixed and three accepted.** Fixed: a losing position could be levered far above the cap with a small add, and a position opened at the cap was recorded by Jupiter above it once fees were taken. Of the smaller items, the mint must now have six decimals. Accepted: a close that finds a liquidation elsewhere saves it and requests nothing; one stray outcome token pins rent; and the rest of the smaller items, the lack of a vault close among them. All are under [Known limits](#known-limits).
+
+Tried and found not to work: a fill in the same second as its request, which would have been booked as a refund (Jupiter refuses it twice over); another custody and feed passed to a close to inflate the cap; a stranger creating a request's token account first; `min_out` as a second way to park a close.
+
+What the review could not check:
+
+- **More than two positions.** The fixtures hold the SOL and USDC custodies only. Six slots, and the compute and size of the largest instruction, are by count and not by measurement.
+- **The ETH and BTC markets.**
+- **Live keeper behaviour.** How fast Jupiter's keepers hand back a request they cannot fill or one that has expired, and borrow fee accrual on a custody that is being traded.
+- **pm-AMM group markets and bet-vault markets**, their cancel and void paths, and Token-2022 mints.
+
+The SDK, the keeper and the site were not reviewed.
 
 ## Verify it yourself
 
@@ -195,7 +223,7 @@ Runs `anchor build --ignore-keys` and copies the IDL into the SDK. The tests loa
 pnpm test
 ```
 
-Runs `cargo test`. Expect `17 passed`, `29 passed` and `22 passed` for `accounting`, `jupiter` and `predict`. Once compiled, the three took 8, 17 and 15 seconds in the last recorded run.
+Runs `cargo test`. Expect `28 passed`, `34 passed`, `29 passed` and `13 passed` for `accounting`, `jupiter`, `predict` and `review`. Once compiled, the four took 11, 25, 24 and 13 seconds in the last recorded run.
 
 ```sh
 pnpm test:replay
@@ -235,7 +263,7 @@ The replay page takes any wallet address and runs its real Jupiter Perps history
 
 The history comes from Jupiter's public endpoint, `https://perps-api.jup.ag/v1/trades`, which needs no key. The visitor's browser fetches it in one request and runs the engine in a web worker. No server sits in between, and there is nothing to connect or sign. The engine is `sdk/src/replay.ts`. It imports nothing and keeps the same books as the program, in dollars: the eight buckets, at risk, the 24 hour lock and the tenth-of-cost rule. It will not replay a history Jupiter cut short, because a cut history shows closes whose opens are missing.
 
-It differs from the program where real histories force it to. Partial closes pay down what was put in, as bets do in the program. Collateral top-ups count as money put at risk. The slot limits, the one-request rule and the 72 hour wait are not modelled. All figures are after Jupiter's fees and exclude swap and network fees.
+It differs from the program where real histories force it to. Partial closes pay down what was put in, as bets do in the program. Collateral top-ups count as money put at risk. A leverage cap, if one is set, is judged against collateral put in, without the program's look at what a position is worth before an add or its allowance for the way in. The slot limits, the one-request rule and the 72 hour wait are not modelled. All figures are after Jupiter's fees and exclude swap and network fees.
 
 What it cannot know:
 
@@ -263,7 +291,7 @@ programs/brake/src/     the program (Anchor)
   state.rs              the books, the rules and reconcile
   instructions/         vault, rules, perp and bet handlers
   jupiter.rs, pmamm.rs  hand-written calls and account readers for the two venues
-programs/brake/tests/   jupiter.rs and predict.rs (LiteSVM against the binaries),
+programs/brake/tests/   jupiter.rs, predict.rs and review.rs (LiteSVM against the binaries),
                         accounting.rs (random walks), common/ (harness), fixtures/
 sdk/                    TypeScript client: instruction builders, account decoders,
                         the replay engine and its checks
