@@ -4,7 +4,9 @@ import {
   SOL,
   betBuy,
   betClaim,
+  betRedeem,
   betSell,
+  betWriteOff,
   cancelRequest,
   deposit,
   newCounter,
@@ -23,6 +25,7 @@ import {
   type Vault,
 } from 'brake-sdk'
 
+/** Four times the margin the program asks a price bound to keep, so the price can move before the request lands. */
 const SLIPPAGE_BPS = 200
 
 /** Outcome trades cost far more to compute than the default budget. */
@@ -73,6 +76,12 @@ export function buyOutcome(vault: Vault, market: Market, yes: boolean, stake: bi
 }
 
 export const collect = (vault: Vault, market: Market): Order => ({ ixs: [betClaim(vault, market)], units: BET_UNITS })
+
+/** Hands back as many pairs of one YES and one NO as the account holds, for one USDC each. */
+export const redeemPairs = (vault: Vault, market: Market, pairs: bigint): Order => ({ ixs: [betRedeem(vault, market, pairs)] })
+
+/** Books what is left of a stake as lost. The market need not have ended. */
+export const writeOff = (vault: Vault, market: Market): Order => ({ ixs: [betWriteOff(vault, market.address)] })
 
 export function sellOutcome(vault: Vault, market: Market, yes: boolean, tokens: bigint): Order {
   const price = yes ? market.yesPrice : market.noPrice

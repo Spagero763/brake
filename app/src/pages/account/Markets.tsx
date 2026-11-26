@@ -1,6 +1,6 @@
 import { openBets, type Bet, type Market, type Vault } from 'brake-sdk'
 import { useEffect, useState } from 'react'
-import { buyOutcome, collect, sellOutcome } from '@/chain/actions'
+import { buyOutcome, collect, redeemPairs, sellOutcome, writeOff } from '@/chain/actions'
 import { useCluster } from '@/chain/cluster'
 import { previewStake } from '@/chain/preview'
 import type { Signer } from '@/chain/send'
@@ -37,6 +37,8 @@ interface RowProps {
 function Row({ market, bet, now, busy, vault, stake, run }: RowProps) {
   const trading = !market.resolved && market.end > now
   const canBuy = trading && vault !== null && stake !== null
+  // one yes and one no pay a unit back whatever state the market is in
+  const pairs = bet ? (bet.yes < bet.no ? bet.yes : bet.no) : 0n
   return (
     <li className="rule grid grid-cols-2 items-center gap-x-6 gap-y-4 py-5 lg:grid-cols-[minmax(0,1.6fr)_5.5rem_5.5rem_minmax(0,1fr)_17.5rem]">
       <div className="col-span-2 min-w-0 lg:col-span-1">
@@ -76,6 +78,16 @@ function Row({ market, bet, now, busy, vault, stake, run }: RowProps) {
         {trading && vault && bet && bet.no > 0n && (
           <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(sellOutcome(vault, market, false, bet.no))}>
             Sell no
+          </Button>
+        )}
+        {!market.resolved && vault && pairs > 0n && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(redeemPairs(vault, market, pairs))}>
+            Redeem pairs
+          </Button>
+        )}
+        {!market.resolved && vault && bet && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(writeOff(vault, market))}>
+            Write off
           </Button>
         )}
         {market.resolved && vault && bet && (
@@ -124,7 +136,8 @@ export function Markets({ account, signer, snapshot, now, onConsider }: MarketsP
             Prediction markets
           </h2>
           <p className="mt-3 max-w-[34rem] text-[0.9375rem] leading-snug text-bone-2">
-            Read from the pm-AMM program on {cluster.name}. A stake counts against the weekly limit in full. Selling is never blocked.
+            Read from the pm-AMM program on {cluster.name}. A stake counts against the weekly limit in full. Selling is never blocked. Writing a stake off
+            books what is left of it as lost.
           </p>
         </div>
         {vault && (

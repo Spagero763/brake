@@ -126,7 +126,10 @@ export function diff(before: Snapshot, after: Snapshot, markets: Market[] = []):
         const ending = lostMore > 0n ? `${usd(lostMore)} of the ${usd(bet.cost)} stake is booked as lost.` : `The ${usd(bet.cost)} stake is free again.`
         say(`${name}: resolved ${market.winner ?? 'with no winner'}. ${usd(paid)} collected. ${ending}`, lostMore > 0n ? 'signal' : 'plain')
       } else {
-        say(`${name}: sold. ${lostMore > 0n ? `${usd(lostMore)} of the stake is booked as lost.` : `${usd(back)} of stake is free again.`}`)
+        // the account does not say how a stake came down: nothing arriving is a write-off, both sides shrinking is pairs handed back
+        const gone = (side: 'yes' | 'no') => bet[side] - (next.market.equals(bet.market) ? next[side] : 0n)
+        const how = after.balance <= before.balance ? 'written off' : gone('yes') > 0n && gone('no') > 0n ? 'pairs redeemed' : 'sold'
+        say(`${name}: ${how}. ${lostMore > 0n ? `${usd(lostMore)} of the stake is booked as lost.` : `${usd(back)} of stake is free again.`}`)
       }
     }
   }

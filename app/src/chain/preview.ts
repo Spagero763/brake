@@ -1,14 +1,12 @@
-import { LEVERAGE_ONE, MAX_PERPS, SOL, liquidationPrice, positionAddress, type Position, type Side } from 'brake-sdk'
+import { LEVERAGE_ONE, MAX_PERPS, SOL, leverageBacking, liquidationPrice, openFee, positionAddress, positionValue, type Position, type Side } from 'brake-sdk'
 import { reason, type Reason, type ReasonName } from '@/lib/reasons'
 import type { Snapshot } from './snapshot'
-
-const BPS = 10_000n
 
 export interface TradePreview {
   /** Collateral counts against the limit in full. */
   uses: bigint
   room: bigint
-  /** Size over what was put in, which is how the program judges it. */
+  /** Size over what backs the position, which is how the program judges it. */
   leverage: number
   cap: number
   /** Estimated: the venue takes its opening fee out of the collateral. */
@@ -30,7 +28,9 @@ export function previewTrade(snapshot: Snapshot, side: Side, sizeUsd: bigint, co
   const address = positionAddress(vault.authority, SOL, side)
   const held = snapshot.held.find((h) => h.side === side)
   const slot = held ? held.slot : vault.perps.findIndex((perp) => perp.cost === 0n)
-  const backing = (held?.cost ?? 0n) + collateral
+  // the lesser of what was put in and what that is worth now, plus the new collateral net of the way in
+  const fee = openFee(venue.sol, sizeUsd)
+  const backing = leverageBacking(held?.cost ?? 0n, held ? positionValue(held.position, venue.price) : 0n, collateral, fee)
   const size = (held?.position.sizeUsd ?? 0n) + sizeUsd
   const cap = BigInt(view.rules.maxLeverageBps)
 
@@ -43,7 +43,6 @@ export function previewTrade(snapshot: Snapshot, side: Side, sizeUsd: bigint, co
   else if (size * BigInt(LEVERAGE_ONE) > backing * cap) refused = 'OverLeverage'
 
   const collateralCustody = side === 'long' ? venue.sol : venue.usdc
-  const openFee = (sizeUsd * venue.sol.closeFeeBps) / BPS
   const entry = held ? (held.position.entryPrice * held.position.sizeUsd + venue.price * sizeUsd) / size : venue.price
   const imagined: Position = {
     address,
@@ -56,7 +55,7 @@ export function previewTrade(snapshot: Snapshot, side: Side, sizeUsd: bigint, co
     side,
     entryPrice: entry,
     sizeUsd: size,
-    collateralUsd: (held?.position.collateralUsd ?? 0n) + (collateral > openFee ? collateral - openFee : 0n),
+    collateralUsd: (held?.position.collateralUsd ?? 0n) + (collateral > fee ? collateral - fee : 0n),
     realisedPnlUsd: 0n,
     interestSnapshot: held?.position.interestSnapshot ?? collateralCustody.cumulativeInterestRate,
     lockedAmount: 0n,
@@ -77,7 +76,6 @@ export function previewTrade(snapshot: Snapshot, side: Side, sizeUsd: bigint, co
 export function previewStake(snapshot: Snapshot, stake: bigint): Reason | null {
   const { vault, view } = snapshot
   if (!vault || !view) return null
-  if (vault.pending.kind !== 'none') return reason('RequestPending')
   if (view.locked) return reason('Locked')
   if (stake > view.room) return reason('OverLimit')
   return null

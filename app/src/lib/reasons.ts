@@ -24,7 +24,10 @@ const PLAIN: Record<string, string> = {
   RequestPending: 'one request at a time',
   NoFreeSlot: 'no free slot',
   NotAuthorised: 'not this key',
+  SlippageTooTight: 'price bound too tight',
+  StaleOracle: 'no fresh price',
   InvalidRules: 'not a valid rule',
+  InvalidMint: 'six decimals only',
   RentFloat: 'rent must stay',
   LockShortened: 'a lock only grows',
 }

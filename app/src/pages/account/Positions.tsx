@@ -98,7 +98,7 @@ function Request({ vault, now, onCancel, busy }: { vault: Vault; now: number; on
       </div>
       <p className="mt-3 text-sm text-bone-2">
         {left > 0
-          ? 'A keeper usually fills it within seconds. Deposits, withdrawals and new trades wait until it is answered.'
+          ? 'A keeper usually fills it within seconds. Deposits, withdrawals and bets go on as usual. Another open or close waits until it is answered.'
           : `No keeper took it in ${REQUEST_LIFETIME} seconds. You can take it back yourself.`}
       </p>
     </motion.li>
