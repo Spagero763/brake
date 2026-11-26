@@ -52,11 +52,14 @@ export function openVault(owner: PublicKey, value: Rules, mint: PublicKey = USDC
   return instruction('open_vault', keys, rules(value))
 }
 
-/** Anyone may deposit. The tokens come from the depositor's own account unless `source` says otherwise. */
+/**
+ * Anyone may deposit, a pending request or not. The tokens come from the
+ * depositor's own account unless `source` says otherwise.
+ */
 export function deposit(vault: Vault, depositor: PublicKey, amount: bigint, source?: PublicKey): TransactionInstruction {
   const keys = [
     signer(depositor),
-    ro(vault.address),
+    rw(vault.address),
     rw(vault.token),
     ro(vault.mint),
     rw(source ?? tokenAddress(depositor, vault.mint)),
@@ -65,10 +68,11 @@ export function deposit(vault: Vault, depositor: PublicKey, amount: bigint, sour
   return instruction('deposit', keys, u64(amount))
 }
 
+/** Owner only. Never held back by a lock, the limit or a pending request. */
 export function withdraw(vault: Vault, amount: bigint, destination?: PublicKey): TransactionInstruction {
   const keys = [
     signer(vault.owner),
-    ro(vault.address),
+    rw(vault.address),
     ro(vault.authority),
     rw(vault.token),
     ro(vault.mint),
@@ -78,7 +82,7 @@ export function withdraw(vault: Vault, amount: bigint, destination?: PublicKey):
   return instruction('withdraw', keys, u64(amount))
 }
 
-/** Rent handed back to the authority, down to the float open positions still need. */
+/** Rent handed back to the authority, down to the float open positions still need. Waits for a pending request. */
 export function withdrawSol(vault: Vault, lamports: bigint): TransactionInstruction {
   const keys = [signer(vault.owner, true), ro(vault.address), rw(vault.authority), ro(SystemProgram.programId)]
   return instruction('withdraw_sol', keys, u64(lamports))
@@ -133,14 +137,15 @@ export interface PerpOpen {
   sizeUsd: bigint
   /** USDC to put in. It counts against the weekly limit in full. */
   collateral: bigint
-  /** Worst price accepted, 6 dp. */
+  /** Worst price accepted, 6 dp. Refused unless it leaves MIN_SLIPPAGE_BPS on the side that fills. */
   priceSlippage: bigint
   counter: bigint
 }
 
 /**
  * Asks Jupiter to open or add to a position. A keeper fills it a few seconds
- * later. `who` is the owner or the trader.
+ * later. `who` is the owner or the trader. Refused while another request
+ * waits, and when the market's price cannot be read or is over a minute old.
  */
 export function perpOpen(vault: Vault, who: PublicKey, open: PerpOpen): TransactionInstruction {
   const position = positionAddress(vault.authority, open.custody, open.side)
@@ -161,12 +166,16 @@ export function perpOpen(vault: Vault, who: PublicKey, open: PerpOpen): Transact
 
 export interface PerpClose {
   position: PublicKey
-  /** Worst price accepted, 6 dp. */
+  /** Worst price accepted, 6 dp. Refused unless it leaves MIN_SLIPPAGE_BPS on the side that fills. */
   priceSlippage: bigint
   counter: bigint
 }
 
-/** Asks Jupiter to close a whole position. Never refused by a lock or a limit. */
+/**
+ * Asks Jupiter to close a whole position. Never refused by a lock or a limit.
+ * If the market's price cannot be read the close still goes out, and nothing
+ * it returns is counted: the whole cost is booked as lost.
+ */
 export function perpClose(vault: Vault, who: PublicKey, close: PerpClose): TransactionInstruction {
   const located = locatePosition(vault.authority, close.position)
   if (!located) throw new Error(`${close.position.toBase58()} is not a position of this vault`)
@@ -282,7 +291,30 @@ export function betClaim(vault: Vault, market: Market): TransactionInstruction {
   return instruction('bet_claim', keys)
 }
 
-/** Books the stake on a market that ended and was never resolved as lost. */
+/**
+ * Hands `pairs` YES and as many NO back to the market for one unit each, in
+ * any state of the market. Owner only. Never refused by a lock or a limit.
+ */
+export function betRedeem(vault: Vault, market: Market, pairs: bigint): TransactionInstruction {
+  const keys = [
+    signer(vault.owner, true),
+    rw(vault.address),
+    rw(vault.authority),
+    rw(vault.token),
+    ro(vault.mint),
+    ro(market.address),
+    rw(market.yesMint),
+    rw(market.noMint),
+    rw(market.pool),
+    rw(tokenAddress(vault.authority, market.yesMint)),
+    rw(tokenAddress(vault.authority, market.noMint)),
+    ro(PMAMM_ID),
+    ro(TOKEN_PROGRAM_ID),
+  ]
+  return instruction('bet_redeem', keys, u64(pairs))
+}
+
+/** Books what is left of the stake on a market as lost, at any time. Whatever its tokens pay later is not counted. */
 export function betWriteOff(vault: Vault, market: PublicKey): TransactionInstruction {
   return instruction('bet_write_off', [signer(vault.owner), rw(vault.address), ro(market)])
 }

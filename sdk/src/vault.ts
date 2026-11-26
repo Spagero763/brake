@@ -24,7 +24,12 @@ export interface Pending {
   amount: bigint
   requestedAt: number
   expectedSize: bigint
+  /**
+   * Close: the token balance when the close was asked for, moved since by whatever the
+   * program itself put in or took out. Below zero once more has left than was there.
+   */
   mark: bigint
+  /** Close: the most that may count as coming back. Zero when the price could not be read. */
   cap: bigint
 }
 
@@ -107,7 +112,7 @@ export function decodeVault(address: PublicKey, data: Buffer): Vault {
     amount: r.u64(),
     requestedAt: r.time(),
     expectedSize: r.u64(),
-    mark: r.u64(),
+    mark: r.i64(),
     cap: r.u64(),
   }
   const perps = Array.from({ length: MAX_PERPS }, () => ({ position: r.key(), cost: r.u64() }))

@@ -376,6 +376,233 @@
       "args": []
     },
     {
+      "name": "bet_redeem",
+      "discriminator": [
+        224,
+        209,
+        66,
+        116,
+        68,
+        146,
+        3,
+        131
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token",
+          "writable": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "mint",
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "market"
+        },
+        {
+          "name": "yes_mint",
+          "writable": true
+        },
+        {
+          "name": "no_mint",
+          "writable": true
+        },
+        {
+          "name": "pool",
+          "writable": true
+        },
+        {
+          "name": "yes",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "authority"
+              },
+              {
+                "kind": "account",
+                "path": "token_program"
+              },
+              {
+                "kind": "account",
+                "path": "yes_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "no",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "authority"
+              },
+              {
+                "kind": "account",
+                "path": "token_program"
+              },
+              {
+                "kind": "account",
+                "path": "no_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "market_program",
+          "address": "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "pairs",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "bet_sell",
       "discriminator": [
         128,
@@ -813,6 +1040,7 @@
         },
         {
           "name": "vault",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1533,6 +1761,7 @@
         },
         {
           "name": "vault",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1861,8 +2090,8 @@
     },
     {
       "code": 6015,
-      "name": "MarketStillOpen",
-      "msg": "the market is still trading; sell instead"
+      "name": "SlippageTooTight",
+      "msg": "the price bound is too close to the market for the request to fill"
     },
     {
       "code": 6016,
@@ -1883,6 +2112,11 @@
       "code": 6019,
       "name": "Overflow",
       "msg": "arithmetic overflow"
+    },
+    {
+      "code": 6020,
+      "name": "InvalidMint",
+      "msg": "the token must have six decimals"
     }
   ],
   "types": [
@@ -1972,9 +2206,12 @@
           {
             "name": "mark",
             "docs": [
-              "Close: vault token balance when the request was created."
+              "Close: vault token balance when the request was created, moved since",
+              "by whatever the program itself put in or took out. It goes below zero",
+              "when more is taken out than was there, which only proceeds not yet",
+              "booked can cover."
             ],
-            "type": "u64"
+            "type": "i64"
           },
           {
             "name": "cap",
@@ -2372,6 +2609,16 @@
       "value": "10"
     },
     {
+      "name": "ENTRY_HAIRCUT_BPS",
+      "docs": [
+        "Share of new collateral allowed for what it loses on the way into a",
+        "position besides the open fee: the swap into the token a long holds, and",
+        "a dollar token trading under a dollar."
+      ],
+      "type": "u64",
+      "value": "20"
+    },
+    {
       "name": "LEVERAGE_ONE",
       "type": "u32",
       "value": "10000"
@@ -2380,6 +2627,15 @@
       "name": "LOOSEN_DELAY",
       "type": "i64",
       "value": "259200"
+    },
+    {
+      "name": "MIN_SLIPPAGE_BPS",
+      "docs": [
+        "Least distance a request's price bound must keep from the market on the",
+        "side that lets a keeper fill it. A request that cannot fill can be parked."
+      ],
+      "type": "u64",
+      "value": "50"
     },
     {
       "name": "RENT_FLOAT",

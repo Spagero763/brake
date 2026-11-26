@@ -1,7 +1,7 @@
 import { PublicKey, type Connection } from '@solana/web3.js'
 import { Buffer } from 'buffer'
 import { Reader, u64, u8 } from './bytes'
-import { JUPITER_ID, ORACLE_PROGRAM_ID, POOL, TRADED, USDC, type Custody } from './constants'
+import { ENTRY_HAIRCUT_BPS, JUPITER_ID, ORACLE_PROGRAM_ID, POOL, TRADED, USDC, type Custody } from './constants'
 
 export type Side = 'long' | 'short'
 
@@ -14,8 +14,10 @@ const POSITION_DISCRIMINATOR = Buffer.from([170, 188, 143, 228, 122, 64, 247, 20
 const CUSTODY_DISCRIMINATOR = Buffer.from([1, 184, 48, 81, 93, 131, 63, 145])
 const FEED_DISCRIMINATOR = Buffer.from([112, 249, 139, 217, 215, 208, 249, 54])
 
+const CUSTODY_IMPACT_SCALAR = 151
 const CUSTODY_MAX_LEVERAGE = 175
 const CUSTODY_CUMULATIVE_INTEREST = 262
+const CUSTODY_OPEN_FEE_BPS = 296
 const CUSTODY_CLOSE_FEE_BPS = 304
 const CUSTODY_ORACLE = 384
 
@@ -72,7 +74,9 @@ export function locatePosition(owner: PublicKey, position: PublicKey): Located |
 
 /**
  * The worst price a request accepts, `bps` away from `price`. Buying (opening
- * a long, closing a short) tolerates a higher price; selling a lower one.
+ * a long, closing a short) tolerates a higher price; selling a lower one. The
+ * program refuses a bound closer than MIN_SLIPPAGE_BPS to the price it reads
+ * itself, which may have moved since `price` was read, so leave room above that.
  */
 export function slippagePrice(price: bigint, side: Side, opening: boolean, bps: number): bigint {
   const buying = (side === 'long') === opening
@@ -125,9 +129,12 @@ export async function fetchPosition(connection: Connection, address: PublicKey):
 }
 
 export interface CustodyState {
+  /** Divides size into the price impact rate added to every fee. Zero for none. */
+  impactScalar: bigint
   /** Leverage at which a position is liquidated, in bps of 1x. */
   maxLeverage: bigint
   cumulativeInterestRate: bigint
+  openFeeBps: bigint
   closeFeeBps: bigint
   oracle: PublicKey
 }
@@ -136,11 +143,43 @@ export function decodeCustody(data: Buffer): CustodyState {
   if (!data.subarray(0, 8).equals(CUSTODY_DISCRIMINATOR)) throw new Error('not a custody account')
   const r = new Reader(data)
   return {
+    impactScalar: r.seek(CUSTODY_IMPACT_SCALAR).u64(),
     maxLeverage: r.seek(CUSTODY_MAX_LEVERAGE).u64(),
     cumulativeInterestRate: r.seek(CUSTODY_CUMULATIVE_INTEREST).u128(),
+    openFeeBps: r.seek(CUSTODY_OPEN_FEE_BPS).u64(),
     closeFeeBps: r.seek(CUSTODY_CLOSE_FEE_BPS).u64(),
     oracle: r.seek(CUSTODY_ORACLE).key(),
   }
+}
+
+const ceilDiv = (a: bigint, b: bigint): bigint => (a + b - 1n) / b
+
+/** Jupiter's fee on a trade of `size`: the flat rate plus a price impact rate that grows with size, rounded up as the program rounds it. */
+function tradeFee(custody: CustodyState, size: bigint, flatBps: bigint): bigint {
+  const impactBps = custody.impactScalar === 0n ? 0n : ceilDiv(size * BPS, custody.impactScalar)
+  return ceilDiv(size * (flatBps + impactBps), BPS)
+}
+
+export const openFee = (custody: CustodyState, size: bigint): bigint => tradeFee(custody, size, custody.openFeeBps)
+export const closeFee = (custody: CustodyState, size: bigint): bigint => tradeFee(custody, size, custody.closeFeeBps)
+
+/** What a position is worth at `price` before anything Jupiter takes on the way out, as the program values it. */
+export function positionValue(position: Position, price: bigint): bigint {
+  if (position.entryPrice === 0n) return 0n
+  const moved = position.sizeUsd * (price > position.entryPrice ? price - position.entryPrice : position.entryPrice - price)
+  if (price > position.entryPrice === (position.side === 'long')) return position.collateralUsd + moved / position.entryPrice
+  const lost = ceilDiv(moved, position.entryPrice)
+  return position.collateralUsd > lost ? position.collateralUsd - lost : 0n
+}
+
+/**
+ * What the program judges leverage against when `collateral` is added to a
+ * position that cost `cost` and is worth `value`: the lesser of the two, plus
+ * the new collateral less the haircut and the open fee on the size added.
+ */
+export function leverageBacking(cost: bigint, value: bigint, collateral: bigint, fee: bigint): bigint {
+  const taken = ceilDiv(collateral * ENTRY_HAIRCUT_BPS, BPS) + fee
+  return (cost < value ? cost : value) + (collateral > taken ? collateral - taken : 0n)
 }
 
 /**

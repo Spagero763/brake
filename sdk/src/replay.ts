@@ -319,7 +319,8 @@ export function replay(events: TradeEvent[], rules: ReplayRules): Replay {
         verdict = 'ignored'
       } else {
         const room = book.room(limit)
-        // Leverage is judged on collateral put in and not yet returned, as the program does. A top-up cannot raise it.
+        // Leverage is judged on collateral put in and not yet returned. A top-up cannot raise it. The program is
+        // stricter on an add: it takes the lesser of that and what the position is worth, net of the way in.
         const overCap =
           cap !== undefined &&
           event.size > 0 &&

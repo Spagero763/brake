@@ -45,5 +45,11 @@ export const WIPEOUT_LOCK = 24 * 3_600
 export const LEVERAGE_ONE = 10_000
 export const RENT_FLOAT = 20_000_000n
 
+/** The program refuses a request whose price bound sits closer to its own read of the market than this. */
+export const MIN_SLIPPAGE_BPS = 50
+
+/** Share of new collateral the leverage check sets aside for what the way into a position costs besides the open fee. */
+export const ENTRY_HAIRCUT_BPS = 20n
+
 /** Jupiter's keepers give up on a request after this many seconds. */
 export const REQUEST_LIFETIME = 45
