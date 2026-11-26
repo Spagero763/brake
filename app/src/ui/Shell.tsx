@@ -2,6 +2,14 @@ import Lenis from 'lenis'
 import { useReducedMotion } from 'motion/react'
 import { useEffect } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { pageFor } from '@/meta'
+
+/** Where the figures on each page come from. */
+const GROUND: Record<string, string> = {
+  '/': 'The account runs on a local copy, not on mainnet. The replay reads real mainnet history.',
+  '/account': 'This page reads a local copy or Devnet, never mainnet.',
+  '/replay': 'This page reads real Jupiter Perps history from mainnet. Nothing is signed.',
+}
 
 const LINKS = [
   { to: '/account', label: 'Account' },
@@ -39,6 +47,7 @@ export function Shell() {
   useHeavyScroll(pathname === '/')
   useEffect(() => {
     window.scrollTo(0, 0)
+    document.title = pageFor(pathname).title
   }, [pathname])
 
   return (
@@ -62,7 +71,7 @@ export function Shell() {
       </main>
       <footer className="page rule mt-24 flex flex-col gap-2 py-8 text-sm text-bone-2 sm:flex-row sm:items-center sm:justify-between">
         <span>Brake holds the money and enforces the three rules. Nothing here is audited.</span>
-        <span className="num text-xs">The demo runs on a local copy, not on mainnet.</span>
+        <span className="num text-xs">{GROUND[pathname] ?? GROUND['/']}</span>
       </footer>
     </div>
   )

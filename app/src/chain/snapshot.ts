@@ -121,6 +121,11 @@ export async function readSnapshot(connection: Connection, cluster: Cluster, own
   }
 }
 
+/** Whether the program is on this chain at all, for a visitor who has brought no key yet. */
+export async function readDeployed(connection: Connection): Promise<boolean> {
+  return Boolean((await connection.getAccountInfo(PROGRAM_ID))?.executable)
+}
+
 /** Markets still trading, soonest to end first, then the ones that are over. */
 export async function readMarkets(connection: Connection, now: number): Promise<Market[]> {
   const markets = (await fetchMarkets(connection)).filter((market) => market.seeded)

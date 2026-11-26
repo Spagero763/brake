@@ -3,7 +3,7 @@ import type { Market } from 'brake-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCluster } from './cluster'
 import { diff, loadFeed, saveFeed, type Entry, type Tone } from './feed'
-import { readMarkets, readSnapshot, type Snapshot } from './snapshot'
+import { readDeployed, readMarkets, readSnapshot, type Snapshot } from './snapshot'
 
 const POLL_MS = 2_000
 const MARKETS_EVERY = 5
@@ -12,6 +12,8 @@ export interface Account {
   snapshot: Snapshot | null
   markets: Market[]
   feed: Entry[]
+  /** Whether the program is on this chain. Null until the chain has said. */
+  deployed: boolean | null
   /** Why the chain could not be read, when it could not. */
   down: string | null
   /** Reads again at once instead of waiting for the next poll. */
@@ -26,6 +28,7 @@ export function useAccount(owner: PublicKey | null): Account {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [markets, setMarkets] = useState<Market[]>([])
   const [feed, setFeed] = useState<Entry[]>([])
+  const [deployed, setDeployed] = useState<boolean | null>(null)
   const [down, setDown] = useState<string | null>(null)
   const poll = useRef<() => void>(() => undefined)
   const last = useRef<Snapshot | null>(null)
@@ -51,6 +54,7 @@ export function useAccount(owner: PublicKey | null): Account {
     setSnapshot(null)
     setFeed([])
     setMarkets([])
+    setDeployed(null)
     let live = true
     let busy = false
     let round = 0
@@ -63,6 +67,7 @@ export function useAccount(owner: PublicKey | null): Account {
       if (!before && next.vault) setFeed(loadFeed(`${cluster.id}.${next.vault.address.toBase58()}`))
       if (before) add(diff(before, next, listed.current))
       setSnapshot(next)
+      setDeployed(next.programLive)
     }
 
     const read = async () => {
@@ -70,6 +75,10 @@ export function useAccount(owner: PublicKey | null): Account {
       busy = true
       try {
         if (owner) await readOwner(owner)
+        else if (round === 0) {
+          const there = await readDeployed(connection)
+          if (live) setDeployed(there)
+        }
         // markets can be read with no key at all
         if (round++ % MARKETS_EVERY === 0) {
           const found = await readMarkets(connection, last.current?.now ?? Math.floor(Date.now() / 1_000))
@@ -106,7 +115,7 @@ export function useAccount(owner: PublicKey | null): Account {
     [add],
   )
 
-  return { snapshot, markets, feed, down, refresh, note }
+  return { snapshot, markets, feed, deployed, down, refresh, note }
 }
 
 /** The chain's clock between polls: the last reading plus the seconds since. */

@@ -1,0 +1,43 @@
+<!doctype html>
+<!-- The picture a shared link shows. Open /scripts/og.html on the dev server in a 1200 by 630 window, wait for the gauge to settle, and save the screenshot as public/og.png. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Brake, preview picture</title>
+    <style>
+      html { background: #0d0e0f }
+      body { width: 1200px; height: 630px; overflow: hidden }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import '@fontsource-variable/funnel-display/index.css'
+      import '@fontsource-variable/hanken-grotesk/index.css'
+      import '@fontsource-variable/martian-mono/wdth.css'
+      import '/src/index.css'
+      import { createElement as h } from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { reason } from '/src/lib/reasons.ts'
+      import { Gauge } from '/src/ui/Gauge.tsx'
+
+      // the moment the landing page stops on: a trade asks for more than the room, and is held at the line
+      const refusal = { ...reason('OverLimit'), detail: '$420.00 asked, $260.00 of room' }
+
+      createRoot(document.getElementById('root')).render(
+        h(
+          'div',
+          { style: { padding: '40px 64px 0' } },
+          h(
+            'div',
+            { className: 'flex items-center gap-1.5' },
+            h('span', { className: 'display', style: { fontSize: 30, letterSpacing: '-0.03em', lineHeight: 1 } }, 'Brake'),
+            h('span', { className: 'bg-signal', style: { width: 4, height: 26 } }),
+          ),
+          h('h1', { className: 'display', style: { fontSize: 74, marginTop: 28, maxWidth: 940 } }, 'A trading account that cannot lose more than the limit you set.'),
+          h('div', { style: { marginTop: 32 } }, h(Gauge, { size: 'hero', limit: 500, lost: 240, risk: 0, ghost: 420, refusal })),
+        ),
+      )
+    </script>
+  </body>
+</html>

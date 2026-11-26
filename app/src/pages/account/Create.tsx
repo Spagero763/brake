@@ -27,7 +27,6 @@ export function Create({ account, signer }: { account: Account; signer: Signer }
   const valid = weeklyLoss !== null && Number.isFinite(times) && times >= 1
   const snapshot = account.snapshot
   const broke = snapshot !== null && snapshot.lamports < OPENING_LAMPORTS
-  const absent = snapshot !== null && !snapshot.programLive
 
   const open = () => {
     if (!valid) return
@@ -62,13 +61,12 @@ export function Create({ account, signer }: { account: Account; signer: Signer }
           risk={0}
           note={
             <div className="flex max-w-[34rem] flex-col items-start gap-4">
-              {absent && <p className="text-[0.9375rem] leading-snug text-bone-2">Brake is not deployed on {cluster.name} yet, so an account cannot be opened here. Switch to Local.</p>}
-              {!absent && broke && (
+              {broke && (
                 <p className="text-[0.9375rem] leading-snug text-bone-2">
                   This key holds no SOL to pay for the account. {cluster.keeper ? 'Get test funds from the faucet above first.' : 'Fund it first.'}
                 </p>
               )}
-              <Button onClick={open} busy={order.busy} disabled={!valid || broke || absent}>
+              <Button onClick={open} busy={order.busy} disabled={!valid || broke}>
                 Open the account
               </Button>
               <Answer order={order} />

@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { arrive } from '@/lib/motion'
 import { reason } from '@/lib/reasons'
-import { LinkButton } from '@/ui/Button'
 import { Gauge } from '@/ui/Gauge'
+import { Ways } from '@/ui/Ways'
 import { useBeats, type Beat } from './useBeats'
 
 const LIMIT = 500
@@ -44,10 +44,7 @@ export function Hero() {
             refuses the ones that break them.
           </p>
           <div className="col-span-12 flex flex-wrap gap-3 md:col-span-5 md:justify-end">
-            <LinkButton to="/account">Open the account</LinkButton>
-            <LinkButton to="/replay" look="line">
-              Replay a wallet
-            </LinkButton>
+            <Ways />
           </div>
         </div>
       </div>

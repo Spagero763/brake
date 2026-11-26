@@ -21,6 +21,8 @@ export interface Lane {
   risk: Float64Array
   /** The real history is drawn quieter than the replay. */
   quiet: boolean
+  /** The scale ends below the largest days. Each day past it is marked above the track. */
+  cut?: boolean
   /** Refused trades per day. */
   refused?: Uint32Array
   /** Spans of lock, in days from the start of the strip. */
@@ -31,6 +33,8 @@ export interface Lane {
 export const BELOW = 12
 
 const HATCH = 6
+const CUT_MARK = 3
+const CUT_GAP = 2
 
 /**
  * One lane of the history in the gauge's terms, a column to a day: lost is
@@ -84,6 +88,14 @@ export function drawLane(ctx: Ctx, frame: Frame, lane: Lane) {
   for (let day = 0; day < count; day++) {
     if (risk[day] <= 0) continue
     ctx.fillRect(edge(day), Math.min(y(lost[day] + risk[day]), floor - 1), span(day), 1)
+  }
+
+  if (lane.cut) {
+    // a piece of the column set above a gap: it goes on, and by more than is drawn
+    ctx.fillStyle = rgba(BONE)
+    for (let day = 0; day < count; day++) {
+      if (lost[day] + risk[day] > scale) ctx.fillRect(edge(day), reach - CUT_GAP - CUT_MARK, span(day), CUT_MARK)
+    }
   }
 
   ctx.fillStyle = rgba(BONE, 0.3)

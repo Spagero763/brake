@@ -1,4 +1,5 @@
 const SOURCE = 'Measured from 490 Jupiter Perps wallets'
+const MEDIANS = 'Medians of 480 Jupiter Perps wallets, taken separately'
 
 export function Measured() {
   return (
@@ -13,16 +14,16 @@ export function Measured() {
           <div className="flex flex-wrap items-end gap-x-[clamp(1.5rem,4vw,4rem)] gap-y-6">
             <div>
               <div className="num text-[clamp(3.5rem,9vw,8.5rem)] leading-[0.85] tracking-[-0.06em]">$543</div>
-              <div className="label mt-4">Paid in fees</div>
+              <div className="label mt-4">Median fees paid</div>
             </div>
             <div>
               <div className="num text-[clamp(3.5rem,9vw,8.5rem)] leading-[0.85] tracking-[-0.06em]">$472</div>
-              <div className="label mt-4">Lost</div>
+              <div className="label mt-4">Median loss</div>
             </div>
           </div>
           <figcaption className="mt-8 max-w-[30rem]">
-            <p className="text-[clamp(1.0625rem,1.4vw,1.25rem)] leading-snug">The median active trader paid $543 in fees and lost $472 over 180 days.</p>
-            <p className="label mt-3">{SOURCE}</p>
+            <p className="text-[clamp(1.0625rem,1.4vw,1.25rem)] leading-snug">Median fees paid: $543. Median result: a loss of $472. Over 180 days.</p>
+            <p className="label mt-3">{MEDIANS}</p>
           </figcaption>
         </figure>
         <figure className="col-span-12 lg:col-span-5 lg:col-start-8">

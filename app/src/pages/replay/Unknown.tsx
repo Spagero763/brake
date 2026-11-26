@@ -22,8 +22,8 @@ function limits({ caveats }: Outcome): Limit[] {
       body: 'What is left of the position is assumed to end when the real one did. With less in it, it could have been liquidated sooner, or not at all.',
     },
     {
-      title: 'About one wallet in six comes out behind.',
-      body: 'A limit refuses by size and timing, not by merit, so it turns away winning trades as readily as losing ones. Across 423 measured wallets, roughly one in six did worse under it.',
+      title: 'One wallet in five or six comes out behind.',
+      body: 'A limit refuses by size and timing, not by merit, so it turns away winning trades as readily as losing ones. Across 423 measured wallets, 85 did worse under a $50 limit, 71 under $200 and 73 under $1,000.',
     },
     {
       title: 'Tighter is not steadily better.',

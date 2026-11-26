@@ -1,63 +1,29 @@
-import '@/polyfill'
-import { WalletProvider } from '@solana/wallet-adapter-react'
-import { useCluster } from '@/chain/cluster'
-import { ClusterProvider } from '@/chain/ClusterProvider'
-import { useSession } from '@/chain/session'
-import { SessionProvider } from '@/chain/SessionProvider'
-import { useAccount, useChainNow } from '@/chain/useAccount'
+import { Suspense, lazy, useEffect } from 'react'
+import { useChoice } from '@/chain/choice'
 import { Bar } from './account/Bar'
-import { Create } from './account/Create'
-import { Desk } from './account/Desk'
-import { Enter } from './account/Enter'
-import { Markets } from './account/Markets'
+import { Standby } from './account/Standby'
 
-const nothing = () => undefined
+// the chain libraries are large, so they arrive behind the frame instead of in front of it
+const load = () => import('./account/Live')
+const Live = lazy(load)
 
-/** Everything that talks to a chain lives under this route, so the other pages load none of it. */
+/** The frame of the account page: which chain, and what the page is waiting for. */
 export function Account() {
-  return (
-    <ClusterProvider>
-      <WalletProvider wallets={[]} autoConnect>
-        <SessionProvider>
-          <Page />
-        </SessionProvider>
-      </WalletProvider>
-    </ClusterProvider>
-  )
-}
+  const choice = useChoice()
+  const { cluster } = choice
+  // fetched while the local copy is still being looked for, not after
+  useEffect(() => void load(), [])
 
-function Page() {
-  const { cluster } = useCluster()
-  const { signer } = useSession()
-  const account = useAccount(signer?.publicKey ?? null)
-  const now = useChainNow(account.snapshot)
-  const { snapshot } = account
-  const open = signer !== null && snapshot?.vault
+  const waiting = (
+    <>
+      <Bar choice={choice} />
+      <Standby cluster={cluster} ready={false} />
+    </>
+  )
 
   return (
     <div className="page">
-      <Bar account={account} />
-      {open ? (
-        <Desk account={account} signer={signer} snapshot={snapshot} vault={open} now={now} />
-      ) : (
-        <>
-          {!signer && <Enter />}
-          {signer && snapshot && <Create account={account} signer={signer} />}
-          {signer && !snapshot && <p className="py-24 text-bone-2">{account.down ? `${cluster.name} is not answering.` : 'Reading the account.'}</p>}
-          {!cluster.perps && (
-            <div className="rule py-6">
-              <p className="max-w-[40rem] leading-relaxed text-bone-2">
-                Perps are not available on {cluster.name}: Jupiter Perps runs on mainnet only, and this page reaches it through the local copy.
-              </p>
-            </div>
-          )}
-          {account.markets.length > 0 && (
-            <div className="rule pt-6">
-              <Markets account={account} signer={null} snapshot={null} now={now} onConsider={nothing} />
-            </div>
-          )}
-        </>
-      )}
+      <Suspense fallback={waiting}>{cluster ? <Live cluster={cluster} choice={choice} /> : waiting}</Suspense>
     </div>
   )
 }

@@ -1,30 +1,29 @@
 import { Suspense, lazy } from 'react'
 import { Route, Routes } from 'react-router-dom'
+import { Account } from './pages/Account'
 import { Landing } from './pages/Landing'
 import { Shell } from './ui/Shell'
 
-// the chain libraries are only needed once someone opens the account
-const Account = lazy(() => import('./pages/Account').then((page) => ({ default: page.Account })))
-// and the replay only once someone asks for it
+// the replay is only needed once someone asks for it
 const Replay = lazy(() => import('./pages/Replay').then((page) => ({ default: page.Replay })))
+
+// the top of the replay page, there while its code arrives
+const replayFrame = (
+  <div className="page pb-10 pt-[clamp(1.5rem,5vh,4rem)]">
+    <span className="label">Replay</span>
+  </div>
+)
 
 export function App() {
   return (
     <Routes>
       <Route element={<Shell />}>
         <Route index element={<Landing />} />
-        <Route
-          path="account"
-          element={
-            <Suspense fallback={null}>
-              <Account />
-            </Suspense>
-          }
-        />
+        <Route path="account" element={<Account />} />
         <Route
           path="replay"
           element={
-            <Suspense fallback={null}>
+            <Suspense fallback={replayFrame}>
               <Replay />
             </Suspense>
           }

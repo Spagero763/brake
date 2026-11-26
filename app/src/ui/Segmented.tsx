@@ -5,7 +5,8 @@ interface Option<T extends string> {
 
 interface SegmentedProps<T extends string> {
   label: string
-  value: T
+  /** Null while nothing is chosen yet. */
+  value: T | null
   options: Option<T>[]
   onChange(value: T): void
   wide?: boolean

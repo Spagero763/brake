@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { accountCall, useLocalCopy } from '@/chain/local'
 import { count } from '@/lib/format'
 import { LinkButton } from '@/ui/Button'
 import { Examples } from './Ask'
@@ -34,6 +35,7 @@ interface ResultProps {
 export function Result({ outcome, day, onDay, search }: ResultProps) {
   const { days } = outcome
   const [hovered, setHovered] = useState<number | null>(null)
+  const away = useLocalCopy() === 'down'
   const [jump, setJump] = useState<{ time: number; nonce: number } | null>(null)
   const asked = day === null ? -1 : Math.floor((day - days.start) / DAY)
   const pinned = asked >= 0 && asked < days.count ? asked : busiest(outcome)
@@ -87,10 +89,10 @@ export function Result({ outcome, day, onDay, search }: ResultProps) {
         <div className="cols mt-[clamp(2rem,5vw,4rem)] gap-y-8">
           <p className="col-span-12 max-w-[30rem] leading-relaxed text-bone-2 md:col-span-7">
             Here the limit was picked after the trades. In the account you set it before them, the program that holds the money enforces it, and loosening it takes 72
-            hours.
+            hours.{away && ' The account runs on a local copy of the chain. Its page says how to start one.'}
           </p>
           <div className="col-span-12 flex flex-wrap items-start gap-3 md:col-span-5 md:justify-end">
-            <LinkButton to="/account">Open the account</LinkButton>
+            <LinkButton to="/account">{accountCall(away)}</LinkButton>
             <LinkButton to="/" look="line">
               Read the three rules
             </LinkButton>
