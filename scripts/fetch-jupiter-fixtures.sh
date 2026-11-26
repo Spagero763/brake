@@ -23,6 +23,13 @@ solana program dump -u "$RPC" "$program" "$OUT/perps.so" >/dev/null
 # the dump is zero padded to the allocated size; the image ends with its section headers
 field() { od -An -t "$1" -j "$2" -N "$3" "$OUT/perps.so" | tr -d ' '; }
 truncate -s $(($(field u8 40 8) + $(field u2 58 2) * $(field u2 60 2))) "$OUT/perps.so"
+sha256sum "$OUT/perps.so"
+
+# the tests are recorded against the committed snapshot, so it is kept unless asked for
+if [[ -f "$OUT/manifest.txt" && -z "${ACCOUNTS:-}" ]]; then
+  echo "account snapshot kept; run with ACCOUNTS=1 to fetch today's state"
+  exit 0
+fi
 sleep 2
 
 : > "$OUT/manifest.txt"

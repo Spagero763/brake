@@ -12,7 +12,9 @@
     "local": "pnpm --filter keeper cli",
     "e2e": "pnpm --filter keeper e2e",
     "test:replay": "pnpm --filter keeper test:replay",
-    "typecheck": "pnpm --filter keeper typecheck"
+    "typecheck": "pnpm --filter keeper typecheck",
+    "dev": "pnpm --filter app dev",
+    "build": "pnpm --filter app build"
   },
   "engines": {
     "node": ">=20"
