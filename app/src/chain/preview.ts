@@ -76,6 +76,7 @@ export function previewTrade(snapshot: Snapshot, side: Side, sizeUsd: bigint, co
 export function previewStake(snapshot: Snapshot, stake: bigint): Reason | null {
   const { vault, view } = snapshot
   if (!vault || !view) return null
+  if (vault.pending.kind !== 'none') return reason('RequestPending')
   if (view.locked) return reason('Locked')
   if (stake > view.room) return reason('OverLimit')
   return null

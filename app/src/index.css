@@ -5,7 +5,7 @@
   --color-ground-2: #141617;
   --color-bone: #e8e3d6;
   --color-bone-2: #a9a59a;
-  --color-bone-3: #7c7970;
+  --color-bone-3: #85827a;
   --color-line: rgba(232, 227, 214, 0.14);
   --color-line-2: rgba(232, 227, 214, 0.3);
   --color-signal: #ff4a1c;
@@ -48,7 +48,7 @@ body {
 /* in the base layer so a field can replace the ring with its own hairline */
 @layer base {
   :focus-visible {
-    outline: 1px solid var(--color-bone);
+    outline: 2px solid var(--color-bone);
     outline-offset: 3px;
   }
 }

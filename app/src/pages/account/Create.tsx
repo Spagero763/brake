@@ -60,7 +60,7 @@ export function Create({ account, signer }: { account: Account; signer: Signer }
           lost={0}
           risk={0}
           note={
-            <div className="flex max-w-[34rem] flex-col items-start gap-4">
+            <div className="flex max-w-[34rem] flex-col items-start gap-4 pt-4">
               {broke && (
                 <p className="text-[0.9375rem] leading-snug text-bone-2">
                   This key holds no SOL to pay for the account. {cluster.keeper ? 'Get test funds from the faucet above first.' : 'Fund it first.'}

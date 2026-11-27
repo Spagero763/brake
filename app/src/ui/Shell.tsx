@@ -71,7 +71,7 @@ export function Shell() {
       </main>
       <footer className="page rule mt-24 flex flex-col gap-2 py-8 text-sm text-bone-2 sm:flex-row sm:items-center sm:justify-between">
         <span>Brake holds the money and enforces the three rules. Nothing here is audited.</span>
-        <span className="num text-xs">{GROUND[pathname] ?? GROUND['/']}</span>
+        <span>{GROUND[pathname] ?? GROUND['/']}</span>
       </footer>
     </div>
   )

@@ -153,11 +153,10 @@ const RULES = [
 export function Rules() {
   return (
     <section className="page" aria-labelledby="rules">
-      <div className="rule flex items-baseline justify-between py-5">
+      <div className="rule py-5">
         <h2 id="rules" className="label">
           The three rules
         </h2>
-        <span className="label">Enforced on chain</span>
       </div>
       {RULES.map((rule) => (
         <article key={rule.number} className="cols rule items-start gap-y-10 py-[clamp(3rem,7vw,6.5rem)]">

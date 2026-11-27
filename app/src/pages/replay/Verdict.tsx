@@ -8,6 +8,9 @@ import type { Outcome } from './protocol'
 /** Under a cent either way is the same result. */
 const SAME = 0.005
 
+// pulled left by the sign's side bearing, so the ink starts over its label
+const FIGURE = 'num -ml-[0.05em] text-[clamp(2.75rem,5.6vw,5.25rem)] leading-[0.85] tracking-[-0.06em]'
+
 type Reading = 'unchanged' | 'worse' | 'same' | 'ahead' | 'less' | 'more'
 
 function read(outcome: Outcome): Reading {
@@ -113,13 +116,13 @@ export function Comparison({ outcome }: { outcome: Outcome }) {
     <div>
       <div className="flex flex-wrap items-end gap-x-[clamp(1.5rem,4vw,4rem)] gap-y-8">
         <div>
-          <div className="num text-[clamp(2.75rem,5.6vw,5.25rem)] leading-[0.85] tracking-[-0.06em] text-bone-2">
+          <div className={`${FIGURE} text-bone-2`}>
             <Roll value={signed(real.net, 0)} />
           </div>
           <div className="label mt-4">What happened</div>
         </div>
         <div>
-          <div className="num text-[clamp(2.75rem,5.6vw,5.25rem)] leading-[0.85] tracking-[-0.06em]">
+          <div className={FIGURE}>
             <Roll value={signed(replayed.net, 0)} />
           </div>
           <div className="label mt-4 !text-signal">Under a limit of {usdNumber(rules.weeklyLoss)}</div>

@@ -81,7 +81,7 @@ export const collect = (vault: Vault, market: Market): Order => ({ ixs: [betClai
 export const redeemPairs = (vault: Vault, market: Market, pairs: bigint): Order => ({ ixs: [betRedeem(vault, market, pairs)] })
 
 /** Books what is left of a stake as lost. The market need not have ended. */
-export const writeOff = (vault: Vault, market: Market): Order => ({ ixs: [betWriteOff(vault, market.address)] })
+export const writeOff = (vault: Vault, market: Market): Order => ({ ixs: [betWriteOff(vault, market)] })
 
 export function sellOutcome(vault: Vault, market: Market, yes: boolean, tokens: bigint): Order {
   const price = yes ? market.yesPrice : market.noPrice

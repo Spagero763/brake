@@ -36,7 +36,6 @@ interface RowProps {
 
 function Row({ market, bet, now, busy, vault, stake, run }: RowProps) {
   const trading = !market.resolved && market.end > now
-  const canBuy = trading && vault !== null && stake !== null
   // one yes and one no pay a unit back whatever state the market is in
   const pairs = bet ? (bet.yes < bet.no ? bet.yes : bet.no) : 0n
   return (
@@ -55,17 +54,17 @@ function Row({ market, bet, now, busy, vault, stake, run }: RowProps) {
       </div>
       <div className="col-span-2 flex flex-col gap-1.5 lg:col-span-1">
         <span className="label">Held</span>
-        <span className="num text-[0.9375rem]">
+        <span className="num text-[0.9375rem] leading-[1.1]">
           {bet ? `${usd(bet.cost)} staked on ${[bet.yes > 0n && `${toNumber(bet.yes).toFixed(2)} yes`, bet.no > 0n && `${toNumber(bet.no).toFixed(2)} no`].filter(Boolean).join(', ')}` : '-'}
         </span>
       </div>
-      <div className="col-span-2 flex flex-wrap gap-2 lg:col-span-1 lg:justify-end">
-        {trading && (
+      <div className="col-span-2 flex flex-wrap gap-2 empty:hidden lg:col-span-1 lg:min-h-12 lg:justify-end lg:empty:flex">
+        {trading && vault && (
           <>
-            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={!canBuy} busy={busy} onClick={() => void run(buyOutcome(vault!, market, true, stake!))}>
+            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={stake === null} busy={busy} onClick={() => void run(buyOutcome(vault, market, true, stake!))}>
               Buy yes
             </Button>
-            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={!canBuy} busy={busy} onClick={() => void run(buyOutcome(vault!, market, false, stake!))}>
+            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={stake === null} busy={busy} onClick={() => void run(buyOutcome(vault, market, false, stake!))}>
               Buy no
             </Button>
           </>
@@ -141,7 +140,7 @@ export function Markets({ account, signer, snapshot, now, onConsider }: MarketsP
           </p>
         </div>
         {vault && (
-          <div className="col-span-12 sm:col-span-6 lg:col-span-3 lg:col-start-10">
+          <div className="col-span-12 sm:col-span-6 lg:col-span-4 lg:col-start-9">
             <Field
               label="Stake per buy"
               unit="USDC"

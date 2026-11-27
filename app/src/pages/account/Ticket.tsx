@@ -66,7 +66,7 @@ function Verdict({ refused, preview, detail }: { refused: Refused | null; previe
     const { name, code, message } = preview.refusal
     return (
       <Refusal key={name} verdict="Would be refused" by="Brake" name={name} code={code} message={message}>
-        {detail}
+        {detail && <span className="num text-xs">{detail}</span>}
       </Refusal>
     )
   }

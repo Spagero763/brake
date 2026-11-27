@@ -69,11 +69,10 @@ export function Result({ outcome, day, onDay, search }: ResultProps) {
       </section>
 
       <section className="mt-[clamp(3.5rem,7vw,6.5rem)]" aria-labelledby="refused">
-        <div className="rule flex items-baseline justify-between py-5">
+        <div className="rule py-5">
           <h2 id="refused" className="label">
             What was refused
           </h2>
-          <span className="label">And what it went on to do</span>
         </div>
         <RefusedList key={`${outcome.wallet} ${outcome.rules.weeklyLoss} ${outcome.rules.maxLeverage}`} outcome={outcome} jump={jump} />
       </section>

@@ -55,17 +55,16 @@ export function Replay() {
 
   return (
     <div className="page pb-10 pt-[clamp(1.5rem,5vh,4rem)]">
-      <span className="label">Replay</span>
       {idle && (
         <>
-          <h1 className="display mt-5 max-w-[14ch] text-[clamp(2.75rem,7.4vw,7.5rem)]">A wallet's real history, under a limit.</h1>
+          <h1 className="display max-w-[14ch] text-[clamp(2.75rem,7.4vw,7.5rem)]">A wallet's real history, under a limit.</h1>
           <p className="mt-6 max-w-[36rem] text-[clamp(1rem,1.25vw,1.1875rem)] leading-relaxed text-bone-2">
             Paste any Solana wallet. Your browser reads its Jupiter Perps trades from Jupiter's public record and runs them through a weekly limit and the 24 hour lock:
             what would have been refused, and what that would have changed. Nothing to connect, nothing to sign.
           </p>
         </>
       )}
-      <div className={idle ? 'mt-[clamp(2.5rem,6vw,5rem)]' : 'mt-6'}>
+      <div className={idle ? 'mt-[clamp(2.5rem,6vw,5rem)]' : ''}>
         <Ask wallet={wallet} limit={limit} cap={cap} onWallet={(next) => setParams(search(next))} onRules={setRules} />
       </div>
 

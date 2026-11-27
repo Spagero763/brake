@@ -120,7 +120,7 @@ export function Ask({ wallet, limit, cap, onWallet, onRules }: AskProps) {
 
       <div className="mt-7 flex flex-col gap-x-[clamp(1.5rem,3vw,3rem)] gap-y-6 md:flex-row md:items-end">
         <div className="md:w-[24rem]">
-          <span className="label mb-2 block !text-signal">Weekly limit</span>
+          <span className="label mb-1 block !text-signal">Weekly limit</span>
           <Segmented<Choice> wide label="Weekly limit" value={custom ? 'custom' : (preset?.value ?? 'custom')} options={CHOICES} onChange={choose} />
         </div>
         <div className="grid grid-cols-2 gap-x-6 md:flex md:gap-x-[clamp(1.5rem,3vw,3rem)]">
@@ -145,11 +145,11 @@ export function Ask({ wallet, limit, cap, onWallet, onRules }: AskProps) {
 export function Examples({ current, search }: { current: string; search(wallet: string): string }) {
   return (
     <section aria-labelledby="examples">
-      <div className="flex items-baseline justify-between gap-6 pb-4">
+      <div className="flex flex-col gap-2 pb-4 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
         <h2 id="examples" className="label">
           Or one of four real histories
         </h2>
-        <span className="label hidden sm:block">Public addresses. Nothing is known about who holds them.</span>
+        <p className="text-sm text-bone-2">Public addresses. Nothing is known about who holds them.</p>
       </div>
       <ul>
         {EXAMPLES.map((example) => {

@@ -37,10 +37,10 @@ export function Desk({ account, signer, snapshot, vault, now }: DeskProps) {
 
   return (
     <>
-      <div className="cols gap-y-10 pt-[clamp(2rem,5vw,4rem)]">
+      <div className="cols gap-y-[clamp(2.5rem,5vw,4.5rem)] pt-[clamp(2rem,5vw,4rem)]">
         <div className="col-span-12 lg:col-span-8">
           <span className="label">Room left this week</span>
-          <div className="num mt-4 text-[clamp(3.25rem,10.5vw,9.5rem)] leading-[0.85] tracking-[-0.07em]">
+          <div className="num -ml-[0.07em] mt-4 text-[clamp(3.25rem,10.5vw,9.5rem)] leading-[0.85] tracking-[-0.07em]">
             <Roll value={usd(view.room)} />
           </div>
           {view.locked ? (
@@ -54,34 +54,34 @@ export function Desk({ account, signer, snapshot, vault, now }: DeskProps) {
             </p>
           )}
         </div>
-        <div className="col-span-12 sm:col-span-8 lg:col-span-3 lg:col-start-10">
+        {/* below the desktop width the gauge comes before the money form */}
+        <div className="order-last col-span-12 sm:col-span-8 lg:order-none lg:col-span-4 lg:col-start-9">
           <span className="label">In the account</span>
           <div className="num mb-5 mt-3 text-[clamp(1.75rem,2.6vw,2.5rem)] leading-none">
             <Roll value={usd(snapshot.balance)} />
           </div>
           <Funds account={account} signer={signer} vault={vault} balance={snapshot.balance} walletUsdc={snapshot.walletUsdc} />
         </div>
+        <div className="col-span-12">
+          <Gauge
+            limit={toNumber(view.rules.weeklyLoss)}
+            lost={toNumber(view.lost)}
+            risk={toNumber(vault.atRisk)}
+            queued={looser}
+            ghost={considered?.amount ?? 0}
+            refusal={considered?.refusal ?? null}
+            note={
+              considered && !considered.refusal ? (
+                <p className="text-sm text-bone-2">Dashed: what you are considering. It would take {usdNumber(considered.amount)} of the room.</p>
+              ) : looser !== null ? (
+                <p className="text-sm text-bone-2">Dotted: the looser limit of {usd(view.queued!.weeklyLoss)}, not in force yet.</p>
+              ) : null
+            }
+          />
+        </div>
       </div>
 
-      <div className="mt-[clamp(2.5rem,5vw,4.5rem)]">
-        <Gauge
-          limit={toNumber(view.rules.weeklyLoss)}
-          lost={toNumber(view.lost)}
-          risk={toNumber(vault.atRisk)}
-          queued={looser}
-          ghost={considered?.amount ?? 0}
-          refusal={considered?.refusal ?? null}
-          note={
-            considered && !considered.refusal ? (
-              <p className="text-sm text-bone-2">Dashed: what you are considering. It would take {usdNumber(considered.amount)} of the room.</p>
-            ) : looser !== null ? (
-              <p className="text-sm text-bone-2">Dotted: the looser limit of {usd(view.queued!.weeklyLoss)}, not in force yet.</p>
-            ) : null
-          }
-        />
-      </div>
-
-      <div className="cols rule mt-4 gap-y-14 pt-[clamp(2rem,4vw,3.5rem)]">
+      <div className="cols rule mt-10 gap-y-14 pt-[clamp(2rem,4vw,3.5rem)] lg:mt-4">
         <div className="col-span-12 lg:col-span-7">
           {cluster.perps ? (
             <Ticket account={account} signer={signer} snapshot={live} onConsider={setTrade} />

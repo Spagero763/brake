@@ -36,11 +36,11 @@ export function SecondKey() {
           <tbody>
             {POWERS.map((row) => (
               <tr key={row.power} className="rule">
-                <td className={`py-3.5 pr-4 text-[0.9375rem] ${row.second ? '' : 'text-bone-2'}`}>{row.power}</td>
-                <td className="py-3.5 text-right">
+                <td className={`py-3 pr-4 text-[0.9375rem] ${row.second ? '' : 'text-bone-2'}`}>{row.power}</td>
+                <td className="py-3 text-right">
                   <Answer yes={row.owner} />
                 </td>
-                <td className="py-3.5 text-right">
+                <td className="py-3 text-right">
                   <Answer yes={row.second} />
                 </td>
               </tr>

@@ -43,7 +43,7 @@ const TRACK = {
 const REACH = { hero: 14, full: 12, mini: 10 }
 
 /** Room kept under the track so a refusal arriving does not move the page. */
-const BELOW = { hero: 'min-h-[10.5rem] sm:min-h-[6.5rem]', full: 'min-h-[6.5rem]', mini: '' }
+const BELOW = { hero: 'min-h-[11rem] sm:min-h-[7rem]', full: 'min-h-[8.5rem] sm:min-h-[7rem]', mini: '' }
 
 const STEPS = 2
 
