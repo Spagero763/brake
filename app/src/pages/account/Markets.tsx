@@ -23,6 +23,16 @@ function ending(market: Market, now: number): string {
   return `Ends in ${span(market.end - now)}`
 }
 
+/** A price set large, with the side it buys after it in the text face. */
+function Price({ side, price }: { side: 'yes' | 'no'; price: number }) {
+  return (
+    <p className="flex items-baseline gap-1.5">
+      <Roll className="num text-[1.375rem] leading-none" value={cents(price)} />
+      <span className="text-sm text-bone-2">{side}</span>
+    </p>
+  )
+}
+
 interface RowProps {
   market: Market
   bet: Bet | undefined
@@ -39,25 +49,21 @@ function Row({ market, bet, now, busy, vault, stake, run }: RowProps) {
   // one yes and one no pay a unit back whatever state the market is in
   const pairs = bet ? (bet.yes < bet.no ? bet.yes : bet.no) : 0n
   return (
-    <li className="rule grid grid-cols-2 items-center gap-x-6 gap-y-4 py-5 lg:grid-cols-[minmax(0,1.6fr)_5.5rem_5.5rem_minmax(0,1fr)_17.5rem]">
+    <li className="rule grid grid-cols-2 items-center gap-x-6 gap-y-4 py-5 lg:grid-cols-[minmax(0,1.6fr)_6.5rem_6.5rem_minmax(0,1fr)_17.5rem]">
       <div className="col-span-2 min-w-0 lg:col-span-1">
         <p className="text-[1.0625rem] leading-snug">{market.name}</p>
-        <p className="label mt-1.5">{ending(market, now)}</p>
+        <p className="mt-1 text-sm text-bone-2">{ending(market, now)}</p>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <span className="label">Yes</span>
-        <Roll className="num text-[0.9375rem]" value={cents(market.yesPrice)} />
-      </div>
-      <div className="flex flex-col gap-1.5">
-        <span className="label">No</span>
-        <Roll className="num text-[0.9375rem]" value={cents(market.noPrice)} />
-      </div>
-      <div className="col-span-2 flex flex-col gap-1.5 lg:col-span-1">
-        <span className="label">Held</span>
-        <span className="num text-[0.9375rem] leading-[1.1]">
-          {bet ? `${usd(bet.cost)} staked on ${[bet.yes > 0n && `${toNumber(bet.yes).toFixed(2)} yes`, bet.no > 0n && `${toNumber(bet.no).toFixed(2)} no`].filter(Boolean).join(', ')}` : '-'}
-        </span>
-      </div>
+      <Price side="yes" price={market.yesPrice} />
+      <Price side="no" price={market.noPrice} />
+      <p className="col-span-2 text-sm leading-snug text-bone-2 empty:hidden lg:col-span-1 lg:empty:block">
+        {bet && (
+          <>
+            Held: <span className="num text-bone">{usd(bet.cost)}</span> on{' '}
+            <span className="num text-bone">{[bet.yes > 0n && `${toNumber(bet.yes).toFixed(2)} yes`, bet.no > 0n && `${toNumber(bet.no).toFixed(2)} no`].filter(Boolean).join(', ')}</span>
+          </>
+        )}
+      </p>
       <div className="col-span-2 flex flex-wrap gap-2 empty:hidden lg:col-span-1 lg:min-h-12 lg:justify-end lg:empty:flex">
         {trading && vault && (
           <>
@@ -131,7 +137,7 @@ export function Markets({ account, signer, snapshot, now, onConsider }: MarketsP
     <section aria-labelledby="markets">
       <div className="cols items-end gap-y-6 pb-5">
         <div className="col-span-12 lg:col-span-7">
-          <h2 id="markets" className="label">
+          <h2 id="markets" className="head">
             Prediction markets
           </h2>
           <p className="mt-3 max-w-[34rem] text-[0.9375rem] leading-snug text-bone-2">

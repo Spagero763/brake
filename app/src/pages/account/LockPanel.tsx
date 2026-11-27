@@ -31,7 +31,7 @@ export function LockPanel({ account, signer, vault, now }: LockPanelProps) {
         <Roll className={`num text-[0.8125rem] ${locked ? 'text-signal' : 'text-bone-3'}`} value={clock(left)} />
       </Ring>
       <div className="min-w-0">
-        <h2 id="lock-panel" className={`label ${locked ? '!text-signal' : ''}`}>
+        <h2 id="lock-panel" className={`head ${locked ? 'text-signal' : ''}`}>
           {locked ? 'Locked' : 'Lock'}
         </h2>
         {locked ? (

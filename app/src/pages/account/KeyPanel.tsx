@@ -31,7 +31,7 @@ export function KeyPanel({ account, signer, vault }: { account: Account; signer:
 
   return (
     <section aria-labelledby="key-panel">
-      <h2 id="key-panel" className="label">
+      <h2 id="key-panel" className="head">
         Second key
       </h2>
       {has ? (

@@ -49,6 +49,9 @@ const whole = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 
 export const count = (n: number): string => whole.format(n)
 
+/** Dollars without cents when there are none, as a limit is usually set. */
+export const dollars = (amount: number): string => (Number.isInteger(amount) ? `$${whole.format(amount)}` : usdNumber(amount))
+
 /** A result with its sign in front. To the dollar when `digits` is 0. */
 export function signed(amount: number, digits: 0 | 2 = 2): string {
   const rounded = digits === 0 ? Math.round(amount) : Math.round(amount * 100) / 100

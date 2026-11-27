@@ -13,7 +13,7 @@ const MARK: Record<Tone, string> = {
 export function Feed({ entries }: { entries: Entry[] }) {
   return (
     <section aria-labelledby="feed">
-      <h2 id="feed" className="label pb-4">
+      <h2 id="feed" className="head pb-4">
         Activity
       </h2>
       <ol>

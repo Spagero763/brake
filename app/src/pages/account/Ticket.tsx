@@ -41,11 +41,11 @@ function figures(preview: TradePreview, snapshot: Snapshot): string | undefined 
   }
 }
 
-function Line({ label, children }: { label: string; children: ReactNode }) {
+function Line({ label, children, lead = false }: { label: string; children: ReactNode; lead?: boolean }) {
   return (
     <div className="rule flex items-baseline justify-between gap-6 py-3">
       <dt className="text-[0.9375rem] text-bone-2">{label}</dt>
-      <dd className="num text-right text-[0.9375rem]">{children}</dd>
+      <dd className={`num text-right ${lead ? 'text-[1.375rem] leading-none' : 'text-[0.9375rem]'}`}>{children}</dd>
     </div>
   )
 }
@@ -130,16 +130,11 @@ export function Ticket({ account, signer, snapshot, onConsider }: TicketProps) {
   return (
     <div>
       <div className="flex items-end justify-between gap-6">
-        <div>
-          <span className="label">Trade</span>
-          <h2 className="display mt-2 text-[clamp(1.75rem,2.6vw,2.5rem)] tracking-[-0.035em]">SOL perpetual</h2>
-        </div>
-        <div className="text-right">
-          <span className="label">Price here</span>
-          <div className="num mt-2 text-[clamp(1.25rem,1.8vw,1.625rem)] leading-none">
-            <Roll value={usd(venue.price)} />
-          </div>
-        </div>
+        <h2 className="display text-[clamp(1.75rem,2.6vw,2.5rem)] tracking-[-0.035em]">SOL perpetual</h2>
+        <p className="flex items-baseline gap-2.5 text-sm text-bone-2">
+          Price here
+          <Roll className="num text-[1.0625rem] text-bone" value={usd(venue.price)} />
+        </p>
       </div>
 
       <div className="mt-7">
@@ -151,7 +146,7 @@ export function Ticket({ account, signer, snapshot, onConsider }: TicketProps) {
       </div>
 
       <dl className="mt-7">
-        <Line label="Room it uses">{preview ? `${usd(preview.uses)} of ${usd(preview.room)}` : '-'}</Line>
+        <Line label="Room it uses" lead>{preview ? `${usd(preview.uses)} of ${usd(preview.room)}` : '-'}</Line>
         <Line label="Leverage">{preview ? `${leverage(preview.leverage)} of ${leverage(preview.cap)}` : '-'}</Line>
         <Line label="Liquidation price, estimated">{preview?.liquidation ? usd(preview.liquidation) : '-'}</Line>
       </dl>

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { isAddress } from './replay/address'
 import { Ask, Examples } from './replay/Ask'
+import { Preview } from './replay/Preview'
 import { Result } from './replay/Result'
 import { useReplay } from './replay/useReplay'
 import { Loading, Trouble } from './replay/Waiting'
@@ -69,9 +70,14 @@ export function Replay() {
       </div>
 
       {idle && (
-        <div className="mt-[clamp(3rem,6vw,5.5rem)]">
-          <Examples current="" search={search} />
-        </div>
+        <>
+          <div className="mt-[clamp(3rem,6vw,5.5rem)]">
+            <Preview limit={limit} cap={cap} search={search} />
+          </div>
+          <div className="mt-[clamp(3rem,6vw,5.5rem)]">
+            <Examples current="" search={search} />
+          </div>
+        </>
       )}
       {state.phase === 'loading' && <Loading wallet={state.wallet} progress={state.progress} onStop={() => setParams({})} />}
       {state.phase === 'failed' && <Trouble wallet={state.wallet} fault={state.fault} onAgain={() => setAttempt((n) => n + 1)} search={search} />}

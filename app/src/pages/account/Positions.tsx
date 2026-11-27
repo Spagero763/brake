@@ -12,33 +12,35 @@ import { Roll } from '@/ui/Roll'
 import { Answer } from './Answer'
 import { useOrder } from './useOrder'
 
-function Cell({ label, children }: { label: string; children: string }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <dt className="label">{label}</dt>
-      <dd className="num text-[0.9375rem] leading-none">
-        <Roll value={children} />
-      </dd>
-    </div>
-  )
-}
+const Figure = ({ children }: { children: string }) => <span className="num text-bone">{children}</span>
 
 function Position({ held, price, onClose, busy, waiting }: { held: Held; price: bigint; onClose(): void; busy: boolean; waiting: boolean }) {
   const { position, side } = held
   const moved = ((price - position.entryPrice) * position.sizeUsd) / position.entryPrice
   const result = side === 'long' ? moved : -moved
   return (
-    <motion.li className="rule grid origin-left grid-cols-2 items-center gap-x-6 gap-y-5 py-5 sm:grid-cols-3 lg:grid-cols-[1.1fr_repeat(5,1fr)_auto]" layout="position" {...arrive(-20)}>
-      <div className="col-span-2 sm:col-span-3 lg:col-span-1">
+    <motion.li
+      className="rule grid origin-left grid-cols-[1fr_auto] items-center gap-x-6 gap-y-4 py-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto_auto]"
+      layout="position"
+      {...arrive(-20)}
+    >
+      <p className="flex items-baseline gap-2.5">
         <span className="display text-2xl capitalize tracking-[-0.03em]">{side}</span>
-        <span className="label ml-3">SOL</span>
+        <span className="text-sm text-bone-2">SOL</span>
+      </p>
+      <div className="text-right lg:order-3">
+        <Roll className="num text-[clamp(1.5rem,2.2vw,2rem)] leading-none" value={`${result < 0n ? '-' : '+'}${usd(result < 0n ? -result : result)}`} />
+        <p className="mt-1.5 text-sm text-bone-2">so far</p>
       </div>
-      <Cell label="Size">{usd(position.sizeUsd)}</Cell>
-      <Cell label="Put in">{usd(held.cost)}</Cell>
-      <Cell label="Entry">{usd(position.entryPrice)}</Cell>
-      <Cell label="Liquidation">{position.liquidationPrice === null ? '-' : usd(position.liquidationPrice)}</Cell>
-      <Cell label="Result so far">{`${result < 0n ? '-' : '+'}${usd(result < 0n ? -result : result)}`}</Cell>
-      <Button look="line" className="col-span-2 sm:col-span-3 lg:col-span-1" onClick={onClose} busy={busy} disabled={waiting}>
+      <p className="col-span-2 max-w-[32rem] text-sm leading-relaxed text-bone-2 lg:order-2 lg:col-span-1">
+        <Figure>{usd(position.sizeUsd)}</Figure> on <Figure>{usd(held.cost)}</Figure> put in, entered at <Figure>{usd(position.entryPrice)}</Figure>.{' '}
+        {position.liquidationPrice !== null && (
+          <>
+            Liquidation at <Figure>{usd(position.liquidationPrice)}</Figure>.
+          </>
+        )}
+      </p>
+      <Button look="line" className="col-span-2 lg:order-4 lg:col-span-1" onClick={onClose} busy={busy} disabled={waiting}>
         Close
       </Button>
     </motion.li>
@@ -83,7 +85,7 @@ function Request({ vault, now, onCancel, busy }: { vault: Vault; now: number; on
     <motion.li className="rule origin-left py-5" {...arrive(-20)}>
       <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
         <div>
-          <span className="label">Request, waiting on Jupiter's keeper</span>
+          <span className="text-sm text-bone-2">Waiting on Jupiter's keeper</span>
           <p className="mt-2 text-[1.0625rem]">
             {pending.kind === 'open' ? `Open ${side} on ${usd(pending.amount)}` : `Close the ${side}`}
             <span className="num ml-3 text-sm text-bone-2">{waited}s</span>
@@ -123,7 +125,7 @@ export function Positions({ account, signer, vault, venue, held, now }: Position
   return (
     <section aria-labelledby="positions">
       <div className="flex items-baseline justify-between pb-4">
-        <h2 id="positions" className="label">
+        <h2 id="positions" className="head">
           Positions
         </h2>
         <AnimatePresence>

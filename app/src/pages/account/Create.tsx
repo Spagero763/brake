@@ -1,5 +1,6 @@
 import { LEVERAGE_ONE } from 'brake-sdk'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { create } from '@/chain/actions'
 import { useCluster } from '@/chain/cluster'
 import type { Signer } from '@/chain/send'
@@ -18,7 +19,9 @@ const OPENING_LAMPORTS = 30_000_000
 export function Create({ account, signer }: { account: Account; signer: Signer }) {
   const { cluster } = useCluster()
   const { burner } = useSession()
-  const [limit, setLimit] = useState('100')
+  // a limit chosen on the front page comes along in the address
+  const asked = useSearchParams()[0].get('limit') ?? ''
+  const [limit, setLimit] = useState(parseAmount(asked) ? asked : '100')
   const [cap, setCap] = useState('20')
   const order = useOrder(account, signer)
 

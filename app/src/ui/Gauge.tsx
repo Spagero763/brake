@@ -32,6 +32,8 @@ export interface GaugeProps {
   legend?: boolean
   /** Sits under the track at its start, opposite the refusal. */
   note?: ReactNode
+  /** Keeps room under the track for a refusal to arrive into. Off where none can. */
+  reserve?: boolean
 }
 
 const TRACK = {
@@ -142,7 +144,7 @@ function Key({ kind, label, value }: { kind: keyof typeof SWATCH; label: string;
  * empty. A trade being considered shows as a ghost; one that would cross the
  * limit is caught at the line, and the line says why.
  */
-export function Gauge({ limit, lost, risk, ghost = 0, queued = null, refusal = null, scale = 0, size = 'full', legend = true, note }: GaugeProps) {
+export function Gauge({ limit, lost, risk, ghost = 0, queued = null, refusal = null, scale = 0, size = 'full', legend = true, note, reserve = true }: GaugeProps) {
   const canvas = useGaugeCanvas({ limit, lost, risk, ghost, queued, refused: refusal !== null, floor: scale }, size)
   const room = Math.max(0, limit - lost - risk)
   const waiting = queued !== null && queued > limit
@@ -174,8 +176,8 @@ export function Gauge({ limit, lost, risk, ghost = 0, queued = null, refusal = n
         </div>
       )}
       <canvas ref={canvas} className="block w-full" />
-      <div className={`flex flex-col gap-x-8 gap-y-3 ${inward ? '' : 'sm:flex-row sm:items-start sm:justify-between'} ${BELOW[size]}`}>
-        <div className={`order-2 min-w-0 pt-2 ${inward ? '' : 'sm:order-1'}`}>{note}</div>
+      <div className={`flex flex-col gap-x-8 gap-y-3 ${inward ? '' : 'sm:flex-row sm:items-start sm:justify-between'} ${reserve ? BELOW[size] : ''}`}>
+        <div className={`order-2 min-w-0 pt-2 empty:hidden ${inward ? '' : 'sm:order-1'}`}>{note}</div>
         <AnimatePresence>
           {refusal && (
             <motion.div

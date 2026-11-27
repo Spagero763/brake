@@ -56,7 +56,7 @@ export function RulesPanel({ account, signer, vault, view }: RulesPanelProps) {
   return (
     <section aria-labelledby="rules-panel">
       <div className="flex items-center justify-between">
-        <h2 id="rules-panel" className="label">
+        <h2 id="rules-panel" className="head">
           Rules
         </h2>
         <Button look="text" className="!h-8" onClick={editing ? () => setEditing(false) : edit}>
@@ -75,9 +75,9 @@ export function RulesPanel({ account, signer, vault, view }: RulesPanelProps) {
         </div>
       ) : (
         <dl className="mt-3">
-          <div className="rule flex items-baseline justify-between py-3">
-            <dt className="text-[0.9375rem] text-bone-2">Weekly limit</dt>
-            <dd className="num text-[1.0625rem] text-signal">
+          <div className="rule flex flex-col gap-2 py-3">
+            <dt className="text-sm text-bone-2">Weekly limit</dt>
+            <dd className="num -ml-[0.05em] text-[clamp(1.75rem,2.4vw,2.25rem)] leading-none text-signal">
               <Roll value={usd(rules.weeklyLoss)} />
             </dd>
           </div>

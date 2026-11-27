@@ -3,8 +3,8 @@ import { count as plural, usdNumber, utcDay } from '@/lib/format'
 import { Button } from '@/ui/Button'
 import { DAY, type Outcome } from './protocol'
 import { useMedia } from './useWide'
-import { BELOW, drawLane, drawOverview, type Frame, type Lane } from './strip/draw'
-import { ceiling } from './strip/scale'
+import { BELOW, drawLane, drawOverview, type Frame } from './strip/draw'
+import { fit, lanesOf } from './strip/lanes'
 
 const MIN_PITCH = 3
 /** A finger needs a wider day than a cursor does. The band reaches the periods this pushes off the screen. */
@@ -16,8 +16,6 @@ const OVERVIEW = { mouse: 22, touch: 40 }
 /** The least room a date on the band needs. */
 const BAND_LABEL = 52
 const FLAG = 24
-/** Browsers refuse a canvas much wider than this. */
-const WIDEST = 16_000
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -45,18 +43,6 @@ function monthStarts(start: number, days: number): Mark[] {
 function bandMarks(marks: Mark[], days: number, width: number): Mark[] {
   const step = [1, 3, 6, 12].find((months) => ((months * 30.44) / days) * width >= BAND_LABEL) ?? 12
   return marks.filter((mark) => mark.month % step === 0)
-}
-
-function fit(canvas: HTMLCanvasElement | null, width: number, height: number): CanvasRenderingContext2D | null {
-  const ctx = canvas?.getContext('2d')
-  if (!canvas || !ctx || width === 0) return null
-  const ratio = Math.min(window.devicePixelRatio || 1, WIDEST / width)
-  canvas.width = Math.round(width * ratio)
-  canvas.height = Math.round(height * ratio)
-  canvas.style.width = `${width}px`
-  canvas.style.height = `${height}px`
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-  return ctx
 }
 
 const SWATCH = {
@@ -105,33 +91,7 @@ export function Strip({ outcome, pinned, hovered, onPin, onHover }: StripProps) 
   const width = Math.max(view, Math.ceil(pitch * days.count))
   const overflows = width > view + 1
 
-  const lanes = useMemo(() => {
-    let realMost = 0
-    let heldMost = 0
-    const real = new Float64Array(days.count)
-    const refused = new Uint32Array(days.count)
-    for (let day = 0; day < days.count; day++) {
-      real[day] = days.realLost[day] + days.realAtRisk[day]
-      realMost = Math.max(realMost, real[day])
-      heldMost = Math.max(heldMost, days.lost[day] + days.atRisk[day])
-      refused[day] = days.byLimit[day] + days.byLock[day] + days.byLeverage[day]
-    }
-    const limit = rules.weeklyLoss
-    // only the real lane may be cut: the lane under the limit stays to scale against its line
-    const top = ceiling(real, limit)
-    const before: Lane = { ...REAL, scale: top.scale, limit, lost: days.realLost, risk: days.realAtRisk, quiet: true, cut: top.over > 0 }
-    const after: Lane = {
-      ...HELD,
-      scale: Math.max(limit, heldMost),
-      limit,
-      lost: days.lost,
-      risk: days.atRisk,
-      quiet: false,
-      refused,
-      locks: locks.map(([from, to]) => [(from - days.start) / DAY, (to - days.start) / DAY]),
-    }
-    return { before, after, realMost, cut: top.over > 0 ? top : null }
-  }, [days, rules.weeklyLoss, locks])
+  const lanes = useMemo(() => lanesOf(days, rules.weeklyLoss, locks, REAL, HELD), [days, rules.weeklyLoss, locks])
 
   useLayoutEffect(() => {
     const node = scroller.current
