@@ -9,27 +9,42 @@ use anchor_lang::{
     },
 };
 
+use crate::error::BrakeError;
+
 pub const ID: Pubkey = pubkey!("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
 
 const SWAP: [u8; 8] = [248, 198, 158, 145, 225, 117, 135, 200];
 const CLAIM_WINNINGS: [u8; 8] = [161, 215, 24, 59, 14, 236, 242, 221];
 const REDEEM_PAIR: [u8; 8] = [157, 102, 125, 192, 31, 48, 165, 114];
 
+const MARKET_DISCRIMINATOR: [u8; 8] = [219, 190, 213, 55, 0, 227, 198, 154];
+const MARKET_YES_MINT: usize = 80;
+const MARKET_NO_MINT: usize = 112;
+const MARKET_END: usize = 184;
 const MARKET_RESOLVED: usize = 312;
 const MARKET_WINNER: usize = 313;
 const MARKET_LEN: usize = 314;
 const YES_WON: u8 = 1;
 
 pub struct Market {
+    pub yes_mint: Pubkey,
+    pub no_mint: Pubkey,
+    /// Trading stops here, resolved or not.
+    pub end: i64,
     pub resolved: bool,
     pub yes_won: bool,
 }
 
 pub fn read_market(account: &AccountInfo) -> Result<Market> {
-    require!(account.owner == &ID, crate::error::BrakeError::WrongAccount);
+    require!(account.owner == &ID, BrakeError::WrongAccount);
     let data = account.try_borrow_data()?;
-    require!(data.len() >= MARKET_LEN, crate::error::BrakeError::WrongAccount);
+    require!(data.len() >= MARKET_LEN, BrakeError::WrongAccount);
+    require!(data[..8] == MARKET_DISCRIMINATOR, BrakeError::WrongAccount);
+    let key = |at: usize| Pubkey::new_from_array(data[at..at + 32].try_into().unwrap());
     Ok(Market {
+        yes_mint: key(MARKET_YES_MINT),
+        no_mint: key(MARKET_NO_MINT),
+        end: i64::from_le_bytes(data[MARKET_END..MARKET_END + 8].try_into().unwrap()),
         resolved: data[MARKET_RESOLVED] != 0,
         yes_won: data[MARKET_WINNER] == YES_WON,
     })

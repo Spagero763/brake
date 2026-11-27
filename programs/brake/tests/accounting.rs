@@ -697,14 +697,18 @@ fn proceeds_taken_out_before_they_are_booked_still_count() {
 }
 
 #[test]
-fn a_stake_and_a_sale_inside_a_close_leave_both_losses_exact() {
+fn a_sale_inside_a_close_leaves_both_losses_exact_and_a_stake_waits() {
     let mut world = World::new(100_000_000, 1_800_000_000);
     world.open(0, 40_000_000);
     executed(&mut world, 0, 40_000_000);
+    world.bet(0, 30_000_000);
     closing(&mut world, 30_000_000);
     world.request = Some(Request::Close { slot: 0, fair: 24_000_000, slack: 0 });
 
-    world.bet(0, 30_000_000);
+    // a second stake waits for the close; the sale does not
+    let refused = world.refused;
+    world.bet(1, 10_000_000);
+    assert_eq!(world.refused, refused + 1);
     world.sell_bet(0, 21_000_000, true, 0);
     assert_eq!(world.vault.lost(), 9_000_000);
 
@@ -729,12 +733,16 @@ fn a_deposit_while_an_open_waits_changes_nothing() {
 }
 
 #[test]
-fn a_second_request_waits_and_a_stake_does_not() {
+fn a_second_request_and_a_stake_wait_and_go_once_the_request_is_settled() {
     let mut world = World::new(100_000_000, 1_800_000_000);
     world.open(0, 40_000_000);
     let (accepted, refused) = (world.accepted, world.refused);
     world.open(1, 10_000_000);
-    assert_eq!((world.accepted, world.refused), (accepted, refused + 1));
+    world.bet(0, 10_000_000);
+    assert_eq!((world.accepted, world.refused), (accepted, refused + 2));
+    assert_eq!(world.vault.at_risk, 40_000_000);
+
+    executed(&mut world, 0, 40_000_000);
     world.bet(0, 10_000_000);
     assert_eq!(world.accepted, accepted + 1);
     assert_eq!(world.vault.at_risk, 50_000_000);

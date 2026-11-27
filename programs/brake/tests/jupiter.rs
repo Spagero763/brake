@@ -547,27 +547,23 @@ fn refunded_add_releases_only_the_add() {
 }
 
 #[test]
-fn close_against_a_stale_price_goes_through_and_books_the_whole_cost() {
+fn close_against_a_stale_price_is_refused_and_goes_out_once_the_price_is_fresh() {
     let (mut w, owner) = world();
     filled(&mut w, &owner, LONG, usdc(100), usdc(20));
     let feed = key(SOL_ORACLE);
 
     w.set_oracle(&feed, w.sol_price(), w.now - MAX_PRICE_AGE - 1);
-    let request = w.close_priced_by(&owner, LONG, feed).unwrap();
-    assert_eq!(w.state().pending.cap, 0);
+    refused(w.close_priced_by(&owner, LONG, feed), BrakeError::StaleOracle);
+    assert_eq!(w.state().pending, Pending::default());
 
+    let request = w.close(&owner, LONG).unwrap();
     w.execute_close(LONG, &request).unwrap();
-    assert!(w.vault_balance() > usdc(299));
     w.settle().unwrap();
-    let vault = w.state();
-    assert_eq!(vault.lost(), usdc(20));
-    assert_eq!(vault.at_risk, 0);
-    assert_eq!(vault.perps[0], Perp::default());
-    assert_eq!(vault.locked_until, w.now + WIPEOUT_LOCK);
+    assert_eq!(w.state().at_risk, 0);
 }
 
 #[test]
-fn close_against_a_price_a_minute_old_is_still_valued() {
+fn close_against_a_price_at_the_age_limit_is_still_valued() {
     let (mut w, owner) = world();
     filled(&mut w, &owner, LONG, usdc(100), usdc(20));
     let feed = key(SOL_ORACLE);
@@ -579,13 +575,46 @@ fn close_against_a_price_a_minute_old_is_still_valued() {
 }
 
 #[test]
-fn close_against_another_markets_price_goes_through_and_counts_nothing_back() {
+fn close_against_another_markets_price_is_refused() {
     let (mut w, owner) = world();
     filled(&mut w, &owner, LONG, usdc(100), usdc(20));
-    w.close_priced_by(&owner, LONG, key(USDC_ORACLE)).unwrap();
-    let pending = w.state().pending;
-    assert_eq!(pending.kind, PENDING_CLOSE);
-    assert_eq!(pending.cap, 0);
+    w.stamp_prices(w.now);
+    refused(w.close_priced_by(&owner, LONG, key(USDC_ORACLE)), BrakeError::InvalidOracle);
+    assert_eq!(w.state().pending, Pending::default());
+    assert_eq!(w.position_size(LONG), usdc(100));
+}
+
+#[test]
+fn close_against_a_feed_jupiter_has_laid_out_anew_goes_through_and_books_the_whole_cost() {
+    for broken in ["tag", "owner", "length"] {
+        let (mut w, owner) = world();
+        filled(&mut w, &owner, LONG, usdc(100), usdc(20));
+        let feed = key(SOL_ORACLE);
+        w.stamp_prices(w.now);
+        let intact = w.svm.get_account(&feed).unwrap();
+        let mut account = intact.clone();
+        match broken {
+            "tag" => account.data[0] ^= 1,
+            "owner" => account.owner = SYSTEM,
+            // shorter than the program accepts, long enough for the harness to read the price
+            _ => account.data.truncate(180),
+        }
+        w.svm.set_account(feed, account).unwrap();
+
+        // Jupiter does not read the feed to take the request, only to fill it
+        let request = w.close_priced_by(&owner, LONG, feed).unwrap();
+        assert_eq!(w.state().pending.cap, 0);
+        w.svm.set_account(feed, intact).unwrap();
+
+        w.execute_close(LONG, &request).unwrap();
+        assert!(w.vault_balance() > usdc(299));
+        w.settle().unwrap();
+        let vault = w.state();
+        assert_eq!(vault.lost(), usdc(20), "{broken}");
+        assert_eq!(vault.at_risk, 0);
+        assert_eq!(vault.perps[0], Perp::default());
+        assert_eq!(vault.locked_until, w.now + WIPEOUT_LOCK);
+    }
 }
 
 #[test]

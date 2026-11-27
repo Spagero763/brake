@@ -145,8 +145,11 @@ impl Vault {
         self.rules.weekly_loss.saturating_sub(self.lost().saturating_add(self.at_risk))
     }
 
-    /// The lock and the limit, which every new position and every stake must pass.
+    /// What every new position and every stake must pass: no request waiting,
+    /// since a liquidation behind one is not seen until it is gone, no lock,
+    /// and room under the limit.
     pub fn check_open(&self, now: i64, collateral: u64) -> Result<()> {
+        require!(self.pending.kind == PENDING_NONE, BrakeError::RequestPending);
         require!(!self.locked(now), BrakeError::Locked);
         require!(collateral <= self.room(), BrakeError::OverLimit);
         Ok(())

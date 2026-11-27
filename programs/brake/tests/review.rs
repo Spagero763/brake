@@ -164,7 +164,7 @@ fn borrow_fee_accrued_since_the_custodys_last_trade_is_not_in_the_cap() {
     assert!(cap - proceeds > usdc(3), "{}", cap - proceeds);
 }
 
-// Promise 6: a stake in a market drained of liquidity can be written off at once, and ages out like any loss.
+// Promise 6: a stake in a market drained of liquidity can be written off at once, its tokens go with it, and the loss ages out like any other.
 #[test]
 fn stake_in_a_market_drained_of_liquidity_can_be_written_off_long_before_its_end() {
     let (mut w, owner) = world();
@@ -179,6 +179,8 @@ fn stake_in_a_market_drained_of_liquidity_can_be_written_off_long_before_its_end
     assert_eq!(vault.lost(), usdc(100));
     assert_eq!(vault.at_risk, 0);
     assert_eq!(vault.bets[0], Bet::default());
+    let (yes, no) = w.outcome_accounts(&market);
+    assert!(!w.exists(&yes) && !w.exists(&no));
     refused(w.open(&owner, LONG, usdc(50), usdc(5)), BrakeError::OverLimit);
 
     w.advance(WINDOW as i64 * DAY);
@@ -296,15 +298,17 @@ fn pairs_held_in_a_market_that_never_resolves_redeem_through_the_vault() {
     assert_eq!(vault.lost(), 0);
     assert_eq!(w.held(&market), (yes - pairs, no - pairs));
 
+    // past the end nothing can trade, so what is left stays where it is
     w.bet_write_off(&owner, &market).unwrap();
     let vault = w.state();
     assert_eq!(vault.lost(), usdc(80) - pairs);
     assert_eq!(vault.at_risk, 0);
+    assert_eq!(w.held(&market), (yes - pairs, no - pairs));
 }
 
-// Promises 2 and 4: the trader key cannot park a request, and one that waits holds back nothing but a second perps request.
+// Promises 2 and 4: the trader key cannot park a request, and one that waits holds back new risk and nothing else.
 #[test]
-fn trader_cannot_park_a_request_and_a_waiting_one_holds_back_only_a_second_request() {
+fn trader_cannot_park_a_request_and_a_waiting_one_holds_back_only_new_risk() {
     let (mut w, owner) = world();
     let trader = w.wallet(0);
     w.set_trader(&owner, trader.pubkey()).unwrap();
@@ -336,6 +340,7 @@ fn trader_cannot_park_a_request_and_a_waiting_one_holds_back_only_a_second_reque
     assert_eq!(w.wallet_balance(&owner.pubkey()), usdc(1));
     // Known limit: one request at a time, so the owner's own open or close waits for this one.
     refused(w.open(&owner, SHORT, usdc(50), usdc(10)), BrakeError::RequestPending);
+    refused(w.bet_buy(&owner, &market, YES, usdc(10)), BrakeError::RequestPending);
 
     w.execute_open(LONG, &request).unwrap();
     w.settle().unwrap();
@@ -374,4 +379,127 @@ fn position_opened_at_the_cap_is_not_levered_above_it_once_fees_are_taken() {
         assert!(leverage_bps <= 40 * LEVERAGE_ONE as u64, "{leverage_bps}");
         assert!(leverage_bps > 39 * LEVERAGE_ONE as u64, "{leverage_bps}");
     }
+}
+
+
+/// A close of a long that names the USDC price account in place of SOL's, at a bound of the caller's choosing.
+fn close_naming_another_feed(
+    w: &mut World,
+    signer: &solana_keypair::Keypair,
+    bound: u64,
+) -> Result<anchor_lang::prelude::Pubkey, String> {
+    w.stamp_prices(w.now);
+    let counter = w.next_counter();
+    let args = PerpCloseArgs { price_slippage: bound, min_out: None, counter };
+    let (mut ix, request) = w.close_ix(signer, LONG, args);
+    let feed = ix.accounts.iter_mut().find(|a| a.pubkey == key(SOL_ORACLE)).unwrap();
+    feed.pubkey = key(USDC_ORACLE);
+    w.send(&[World::units(UNITS), ix], signer, &[]).map(|_| request)
+}
+
+// Promise 2: a close cannot be parked by naming another feed, and no stake is taken while an honest one waits, so a liquidation behind it locks before the next stake.
+#[test]
+fn close_naming_another_feed_is_refused_and_no_stake_is_taken_while_a_close_waits() {
+    let (mut w, owner) = world();
+    let market = w.open_market(w.now + HOUR, 5_000);
+    filled(&mut w, &owner, LONG, usdc(500), usdc(15));
+
+    let bound = price(&w) * 2;
+    refused(close_naming_another_feed(&mut w, &owner, bound), BrakeError::InvalidOracle);
+    assert_eq!(w.state().pending, Pending::default());
+
+    let request = w.close(&owner, LONG).unwrap();
+    refused(w.bet_buy(&owner, &market, YES, usdc(50)), BrakeError::RequestPending);
+    fall(&mut w, 6);
+    w.liquidate(LONG).unwrap();
+    w.settle().unwrap();
+    assert_eq!(w.state().lost(), 0);
+    refused(w.bet_buy(&owner, &market, YES, usdc(50)), BrakeError::RequestPending);
+
+    // the keeper hands back a close it can no longer fill, and the loss and the lock land before any stake
+    w.advance(2);
+    assert!(w.keeper_decrease(LONG, &request).is_err());
+    w.keeper_close_request(LONG, &request, false).unwrap();
+    w.settle().unwrap();
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(15));
+    assert_eq!(vault.at_risk, 0);
+    assert_eq!(vault.locked_until, w.now + WIPEOUT_LOCK);
+    refused(w.bet_buy(&owner, &market, YES, usdc(10)), BrakeError::Locked);
+}
+
+// Promise 4: the second key cannot choose an unpriced close, so it cannot book a healthy position as lost or lock the vault.
+#[test]
+fn second_key_cannot_book_a_healthy_position_as_lost_by_naming_another_feed() {
+    let (mut w, owner) = world();
+    let trader = w.wallet(0);
+    w.set_trader(&owner, trader.pubkey()).unwrap();
+    filled(&mut w, &trader, LONG, usdc(100), usdc(20));
+
+    let bound = price(&w) / 2;
+    refused(close_naming_another_feed(&mut w, &trader, bound), BrakeError::InvalidOracle);
+    let request = w.close(&trader, LONG).unwrap();
+    assert!(w.state().pending.cap > usdc(19));
+    w.execute_close(LONG, &request).unwrap();
+    w.settle().unwrap();
+
+    assert!(w.vault_balance() > usdc(299), "{}", w.vault_balance());
+    let vault = w.state();
+    assert!(vault.lost() < usdc(1), "{}", vault.lost());
+    assert_eq!(vault.at_risk, 0);
+    assert_eq!(vault.locked_until, 0);
+    w.open(&owner, SHORT, usdc(50), usdc(10)).unwrap();
+}
+
+// Promises 2 and 4: the second key cannot park a close, by another feed or by a bound no keeper fills, so the owner's own close goes out.
+#[test]
+fn second_key_cannot_park_a_close_and_the_owners_close_goes_out() {
+    let (mut w, owner) = world();
+    let trader = w.wallet(0);
+    w.set_trader(&owner, trader.pubkey()).unwrap();
+    filled(&mut w, &owner, LONG, usdc(100), usdc(20));
+    filled(&mut w, &owner, SHORT, usdc(100), usdc(20));
+
+    let bound = price(&w) * 2;
+    refused(close_naming_another_feed(&mut w, &trader, bound), BrakeError::InvalidOracle);
+    let counter = w.next_counter();
+    let args = PerpCloseArgs { price_slippage: bound, min_out: None, counter };
+    let (ix, _) = w.close_ix(&trader, LONG, args);
+    refused(w.send(&[World::units(UNITS), ix], &trader, &[]), BrakeError::SlippageTooTight);
+    assert_eq!(w.state().pending, Pending::default());
+
+    let request = w.close(&owner, SHORT).unwrap();
+    w.execute_close(SHORT, &request).unwrap();
+    w.settle().unwrap();
+    assert_eq!(w.position_size(SHORT), 0);
+    assert_eq!(w.position_size(LONG), usdc(100));
+    assert_eq!(w.state().at_risk, usdc(20));
+}
+
+// Promise 1: a stake written off before its market ends takes its tokens with it, so stake in one market cannot build up past the limit.
+#[test]
+fn stake_written_off_early_is_burned_so_stake_cannot_stack_past_the_limit() {
+    let (mut w, owner) = world();
+    let market = w.open_market(w.now + 40 * DAY, 5_000);
+
+    for _ in 0..2 {
+        w.bet_buy(&owner, &market, YES, usdc(100)).unwrap();
+        w.bet_write_off(&owner, &market).unwrap();
+        assert_eq!(w.held(&market), (0, 0));
+        assert_eq!(w.state().lost(), usdc(100));
+        w.advance(8 * DAY);
+    }
+    w.bet_buy(&owner, &market, YES, usdc(100)).unwrap();
+    // one limit's worth rides on the outcome, and the books show all of it
+    assert_eq!(w.vault_balance(), 0);
+    let vault = w.state();
+    assert_eq!(vault.at_risk, usdc(100));
+    assert_eq!(vault.lost(), 0);
+    assert_eq!(w.held(&market), (vault.bets[0].yes, 0));
+    assert!(vault.bets[0].yes < usdc(250), "{}", vault.bets[0].yes);
+
+    w.resolve(&market, NO);
+    w.bet_claim(&owner, &market).unwrap();
+    assert_eq!(w.vault_balance(), 0);
+    assert_eq!(w.state().lost(), usdc(100));
 }

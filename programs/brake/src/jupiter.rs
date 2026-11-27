@@ -19,6 +19,7 @@ const CLOSE_REQUEST: [u8; 8] = [122, 130, 33, 18, 211, 44, 161, 58];
 
 const POSITION_DISCRIMINATOR: [u8; 8] = [170, 188, 143, 228, 122, 64, 247, 208];
 const POSITION_OWNER: usize = 8;
+const POSITION_CUSTODY: usize = 72;
 const POSITION_COLLATERAL_CUSTODY: usize = 104;
 const POSITION_UPDATE_TIME: usize = 144;
 const POSITION_SIDE: usize = 152;
@@ -78,8 +79,15 @@ fn u128_at(data: &[u8], at: usize) -> u128 {
     u128::from_le_bytes(bytes)
 }
 
+fn key_at(data: &[u8], at: usize) -> Pubkey {
+    let mut bytes = [0u8; 32];
+    bytes.copy_from_slice(&data[at..at + 32]);
+    Pubkey::new_from_array(bytes)
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Position {
+    pub custody: Pubkey,
     pub collateral_custody: Pubkey,
     pub update_time: i64,
     pub side: u8,
@@ -101,10 +109,9 @@ pub fn read_position(account: &AccountInfo, owner: &Pubkey) -> Result<Position> 
     require!(data.len() >= POSITION_LEN, BrakeError::InvalidPosition);
     require!(data[..8] == POSITION_DISCRIMINATOR, BrakeError::InvalidPosition);
     require!(data[POSITION_OWNER..POSITION_OWNER + 32] == owner.to_bytes(), BrakeError::InvalidPosition);
-    let mut collateral_custody = [0u8; 32];
-    collateral_custody.copy_from_slice(&data[POSITION_COLLATERAL_CUSTODY..POSITION_COLLATERAL_CUSTODY + 32]);
     Ok(Position {
-        collateral_custody: Pubkey::new_from_array(collateral_custody),
+        custody: key_at(&data, POSITION_CUSTODY),
+        collateral_custody: key_at(&data, POSITION_COLLATERAL_CUSTODY),
         update_time: u64_at(&data, POSITION_UPDATE_TIME) as i64,
         side: data[POSITION_SIDE],
         price: u64_at(&data, POSITION_PRICE),
@@ -118,15 +125,19 @@ pub fn read_position(account: &AccountInfo, owner: &Pubkey) -> Result<Position> 
 /// has charged per unit of size since the position last settled up. The
 /// custody moves its rate only when someone trades on it, so this can trail
 /// what a close will take by whatever has accrued since the last trade.
-pub fn borrow_fee(collateral_custody: &AccountInfo, position: &Position) -> Result<u64> {
+/// `None` when the custody no longer has the layout this program knows.
+pub fn borrow_fee(collateral_custody: &AccountInfo, position: &Position) -> Result<Option<u64>> {
     require_keys_eq!(collateral_custody.key(), position.collateral_custody, BrakeError::WrongAccount);
-    require!(collateral_custody.owner == &ID, BrakeError::WrongAccount);
+    if collateral_custody.owner != &ID {
+        return Ok(None);
+    }
     let data = collateral_custody.try_borrow_data()?;
-    require!(data.len() >= CUSTODY_CUMULATIVE_INTEREST + 16, BrakeError::WrongAccount);
-    require!(data[..8] == CUSTODY_DISCRIMINATOR, BrakeError::WrongAccount);
+    if data.len() < CUSTODY_CUMULATIVE_INTEREST + 16 || data[..8] != CUSTODY_DISCRIMINATOR {
+        return Ok(None);
+    }
     let accrued = u128_at(&data, CUSTODY_CUMULATIVE_INTEREST).saturating_sub(position.interest_snapshot);
-    let fee = accrued.checked_mul(position.size_usd as u128).ok_or(BrakeError::Overflow)? / INTEREST_SCALE;
-    Ok(u64::try_from(fee).unwrap_or(u64::MAX))
+    let fee = accrued.saturating_mul(position.size_usd as u128) / INTEREST_SCALE;
+    Ok(Some(u64::try_from(fee).unwrap_or(u64::MAX)))
 }
 
 pub struct Market {
@@ -171,25 +182,34 @@ impl Market {
     }
 }
 
-/// The feed is the one the custody itself names, so a caller cannot
-/// substitute another.
-pub fn read_market(custody: &AccountInfo, feed: &AccountInfo, now: i64) -> Result<Market> {
-    require!(custody.owner == &ID, BrakeError::InvalidOracle);
+/// Jupiter's price and fees for a market. The feed must be the one the
+/// custody itself names, so a caller cannot substitute another, and its price
+/// must be fresh: both are errors, and the caller can ask again. `None` is
+/// kept for a custody or a feed that no longer has the owner, tag or length
+/// this program knows, which no caller can bring about.
+pub fn read_market(custody: &AccountInfo, feed: &AccountInfo, now: i64) -> Result<Option<Market>> {
+    if custody.owner != &ID {
+        return Ok(None);
+    }
     let (open_fee_bps, close_fee_bps, impact_scalar) = {
         let data = custody.try_borrow_data()?;
-        require!(data.len() >= CUSTODY_ORACLE + 32, BrakeError::InvalidOracle);
-        require!(data[..8] == CUSTODY_DISCRIMINATOR, BrakeError::InvalidOracle);
-        require!(data[CUSTODY_ORACLE..CUSTODY_ORACLE + 32] == feed.key().to_bytes(), BrakeError::InvalidOracle);
+        if data.len() < CUSTODY_ORACLE + 32 || data[..8] != CUSTODY_DISCRIMINATOR {
+            return Ok(None);
+        }
+        require_keys_eq!(feed.key(), key_at(&data, CUSTODY_ORACLE), BrakeError::InvalidOracle);
         (
             u64_at(&data, CUSTODY_OPEN_FEE_BPS),
             u64_at(&data, CUSTODY_CLOSE_FEE_BPS),
             u64_at(&data, CUSTODY_IMPACT_SCALAR),
         )
     };
-    require!(feed.owner == &ORACLE_PROGRAM, BrakeError::InvalidOracle);
+    if feed.owner != &ORACLE_PROGRAM {
+        return Ok(None);
+    }
     let data = feed.try_borrow_data()?;
-    require!(data.len() >= FEED_LEN, BrakeError::InvalidOracle);
-    require!(data[..8] == FEED_DISCRIMINATOR, BrakeError::InvalidOracle);
+    if data.len() < FEED_LEN || data[..8] != FEED_DISCRIMINATOR {
+        return Ok(None);
+    }
     let timestamp = u64_at(&data, FEED_TIMESTAMP) as i64;
     require!(now.saturating_sub(timestamp) <= crate::constants::MAX_PRICE_AGE, BrakeError::StaleOracle);
 
@@ -201,7 +221,7 @@ pub fn read_market(custody: &AccountInfo, feed: &AccountInfo, now: i64) -> Resul
         Some(price / 10u128.pow(shift.unsigned_abs()))
     };
     let price = scaled.and_then(|p| u64::try_from(p).ok()).ok_or(BrakeError::Overflow)?;
-    Ok(Market { price, open_fee_bps, close_fee_bps, impact_scalar })
+    Ok(Some(Market { price, open_fee_bps, close_fee_bps, impact_scalar }))
 }
 
 pub fn request_live(account: &AccountInfo) -> bool {

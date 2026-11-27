@@ -987,8 +987,27 @@ impl World {
     }
 
     pub fn bet_write_off(&mut self, signer: &Keypair, market: &Market) -> Result<(), String> {
-        let accounts =
-            brake::accounts::BetWriteOff { owner: signer.pubkey(), vault: self.vault, market: market.address };
+        self.bet_write_off_with(signer, market.address, (market.yes_mint, market.no_mint))
+    }
+
+    /// The same naming outcome mints of the caller's choosing, with the authority's accounts of those mints.
+    pub fn bet_write_off_with(
+        &mut self,
+        signer: &Keypair,
+        market: Pubkey,
+        (yes_mint, no_mint): (Pubkey, Pubkey),
+    ) -> Result<(), String> {
+        let accounts = brake::accounts::BetWriteOff {
+            owner: signer.pubkey(),
+            vault: self.vault,
+            authority: self.authority,
+            market,
+            yes_mint,
+            no_mint,
+            yes: token_account(&self.authority, &yes_mint),
+            no: token_account(&self.authority, &no_mint),
+            token_program: TOKEN,
+        };
         let data = brake::instruction::BetWriteOff {}.data();
         let ix = Instruction::new_with_bytes(brake::id(), &data, accounts.to_account_metas(None));
         self.send(&[ix], signer, &[])

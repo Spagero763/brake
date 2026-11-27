@@ -29,7 +29,8 @@ pub const WIPEOUT_DIVISOR: u64 = 10;
 #[constant]
 pub const CLOSE_SLACK_BPS: u64 = 10;
 
-pub const MAX_PRICE_AGE: i64 = 60;
+/// Jupiter itself fills on nothing older than five seconds.
+pub const MAX_PRICE_AGE: i64 = 10;
 
 /// Least distance a request's price bound must keep from the market on the
 /// side that lets a keeper fill it. A request that cannot fill can be parked.
