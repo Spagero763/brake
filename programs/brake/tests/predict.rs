@@ -577,39 +577,49 @@ fn write_off_cannot_burn_another_markets_tokens() {
 }
 
 #[test]
-fn write_off_after_the_end_of_trading_keeps_the_tokens_and_a_later_claim_only_pays() {
-    for resolved_first in [false, true] {
-        let (mut w, owner) = world();
-        let market = market(&mut w);
-        let tokens = staked(&mut w, &owner, &market, usdc(40));
+fn write_off_after_the_end_burns_until_the_market_is_resolved() {
+    let (mut w, owner) = world();
+    let market = market(&mut w);
+    let tokens = staked(&mut w, &owner, &market, usdc(40));
 
-        w.advance(market.end - w.now);
-        if resolved_first {
-            w.resolve(&market, YES);
-        } else {
-            // with no outcome named the market takes neither a sell nor a claim
-            refused_by_market(w.bet_sell(&owner, &market, YES, tokens), MARKET_EXPIRED);
-            refused_by_market(w.bet_claim(&owner, &market), MARKET_UNRESOLVED);
-        }
+    w.advance(market.end - w.now);
+    // with no outcome named the market takes neither a sell nor a claim
+    refused_by_market(w.bet_sell(&owner, &market, YES, tokens), MARKET_EXPIRED);
+    refused_by_market(w.bet_claim(&owner, &market), MARKET_UNRESOLVED);
 
-        // nothing trades any more, so the tokens stay
-        w.bet_write_off(&owner, &market).unwrap();
-        assert_eq!(w.held(&market), (tokens, 0));
-        let vault = w.state();
-        assert_eq!(vault.lost(), usdc(40));
-        assert_eq!(vault.at_risk, 0);
-        assert_eq!(vault.bets[0], Bet::default());
-        refused(w.bet_write_off(&owner, &market), BrakeError::NoPosition);
+    // an outcome not yet named is still at stake, so the tokens go with the write-off
+    w.bet_write_off(&owner, &market).unwrap();
+    assert!(outcome_accounts_are_closed(&w, &market));
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(40));
+    assert_eq!(vault.at_risk, 0);
+    assert_eq!(vault.bets[0], Bet::default());
+    refused(w.bet_write_off(&owner, &market), BrakeError::NoPosition);
 
-        if !resolved_first {
-            w.resolve(&market, YES);
-        }
-        w.bet_claim(&owner, &market).unwrap();
-        assert_eq!(w.vault_balance(), usdc(260) + tokens);
-        let vault = w.state();
-        assert_eq!(vault.lost(), usdc(40));
-        assert_eq!(vault.room(), usdc(60));
-    }
+    w.resolve(&market, YES);
+    assert_eq!(w.vault_balance(), usdc(260));
+}
+
+#[test]
+fn write_off_of_a_resolved_market_keeps_the_tokens_and_a_later_claim_only_pays() {
+    let (mut w, owner) = world();
+    let market = market(&mut w);
+    let tokens = staked(&mut w, &owner, &market, usdc(40));
+
+    w.advance(market.end - w.now);
+    w.resolve(&market, YES);
+    // nothing is at stake once the outcome is named, so the tokens stay
+    w.bet_write_off(&owner, &market).unwrap();
+    assert_eq!(w.held(&market), (tokens, 0));
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(40));
+    assert_eq!(vault.bets[0], Bet::default());
+
+    w.bet_claim(&owner, &market).unwrap();
+    assert_eq!(w.vault_balance(), usdc(260) + tokens);
+    let vault = w.state();
+    assert_eq!(vault.lost(), usdc(40));
+    assert_eq!(vault.room(), usdc(60));
 }
 
 #[test]

@@ -298,12 +298,12 @@ fn pairs_held_in_a_market_that_never_resolves_redeem_through_the_vault() {
     assert_eq!(vault.lost(), 0);
     assert_eq!(w.held(&market), (yes - pairs, no - pairs));
 
-    // past the end nothing can trade, so what is left stays where it is
+    // the outcome is not named yet, so what is left goes with the write-off
     w.bet_write_off(&owner, &market).unwrap();
     let vault = w.state();
     assert_eq!(vault.lost(), usdc(80) - pairs);
     assert_eq!(vault.at_risk, 0);
-    assert_eq!(w.held(&market), (yes - pairs, no - pairs));
+    assert_eq!(w.held(&market), (0, 0));
 }
 
 // Promises 2 and 4: the trader key cannot park a request, and one that waits holds back new risk and nothing else.
@@ -501,5 +501,35 @@ fn stake_written_off_early_is_burned_so_stake_cannot_stack_past_the_limit() {
     w.resolve(&market, NO);
     w.bet_claim(&owner, &market).unwrap();
     assert_eq!(w.vault_balance(), 0);
+    assert_eq!(w.state().lost(), usdc(100));
+}
+
+#[test]
+fn stake_written_off_after_the_end_but_before_resolution_is_burned_so_it_cannot_stack() {
+    let (mut w, owner) = world();
+    let start = w.now;
+    let markets: Vec<Market> = (0..3).map(|i| w.open_market(start + HOUR + i * 9 * DAY, 5_000)).collect();
+
+    for (i, market) in markets.iter().enumerate() {
+        w.bet_buy(&owner, market, YES, usdc(100)).unwrap();
+        if i == 2 {
+            break;
+        }
+        // trading has stopped at the end; with no outcome named, the write-off takes the tokens
+        w.advance(market.end - w.now);
+        assert!(w.bet_sell(&owner, market, YES, 1).is_err());
+        w.bet_write_off(&owner, market).unwrap();
+        assert_eq!(w.held(market), (0, 0));
+        w.advance(start + (i as i64 + 1) * 9 * DAY - w.now);
+    }
+
+    // only the last stake still rides, and the books show it
+    assert_eq!(markets.iter().map(|m| w.held(m).0).sum::<u64>(), w.held(&markets[2]).0);
+    let vault = w.state();
+    assert_eq!(vault.at_risk, usdc(100));
+    assert_eq!(vault.lost(), 0);
+
+    w.resolve(&markets[2], NO);
+    w.bet_claim(&owner, &markets[2]).unwrap();
     assert_eq!(w.state().lost(), usdc(100));
 }

@@ -451,10 +451,10 @@ impl<'info> BetWriteOff<'info> {
 /// A stake can be stranded with the market still open: the creator may never
 /// resolve it, or its liquidity may be withdrawn years before it ends. This
 /// books what is left of the stake as lost, at any time, so that it ages out
-/// of the window like any loss. Before the end the tokens the vault bought go
-/// with it, or they could be written off, wait out the window and still ride.
-/// After the end nothing trades, so they stay, and whatever a claim or a
-/// redeem pays for them later is not counted.
+/// of the window like any loss. Until the market is resolved the tokens the
+/// vault bought go with it, or they could be written off, wait out the window
+/// and still ride. Once it is resolved nothing is at stake, so they stay, and
+/// whatever a claim pays for them later is not counted.
 pub fn handle_bet_write_off(ctx: Context<BetWriteOff>) -> Result<()> {
     let a = ctx.accounts;
     let now = Clock::get()?.unix_timestamp;
@@ -465,7 +465,7 @@ pub fn handle_bet_write_off(ctx: Context<BetWriteOff>) -> Result<()> {
 
     a.vault.refresh(now);
     let slot = a.vault.bet_of(&market).ok_or(BrakeError::NoPosition)?;
-    if now < details.end {
+    if !details.resolved {
         let bet = a.vault.bets[slot];
         let vault_key = a.vault.key();
         let signer: &[&[u8]] = &[AUTHORITY_SEED, vault_key.as_ref(), &[a.vault.authority_bump]];

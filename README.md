@@ -84,7 +84,7 @@ A sale pays the stake down. A claim on a resolved market pays one unit per winni
 
 `bet_write_off` books what is left of a stake as lost at any time, whether or not the market has ended. It is for a stake that cannot be got out: a market its creator never resolves, or one whose liquidity was withdrawn with years left to run. The loss is dated the day it is written off and ages out like any other.
 
-Before the market's end time the tokens the vault bought are burned in the same instruction, and both outcome accounts are closed, their rent to the owner, if that empties them. Otherwise a stake could be written off, wait out the window and still be riding when the next one went on, and one market could hold several limits' worth. The outcome mints passed must be the ones the market account names, so another market's tokens cannot be burned in their place. After the end time nothing can be traded, so the tokens stay: a later claim or redemption still pays, and nothing it pays is counted.
+Until the market is resolved, the tokens the vault bought are burned in the same instruction, and both outcome accounts are closed, their rent to the owner, if that empties them. Otherwise a stake could be written off, wait out the window and still be riding when the next one went on, and stake on outcomes not yet named could build up past the limit. The outcome mints passed must be the ones the market account names, so another market's tokens cannot be burned in their place. Once the market is resolved nothing is at stake, so the tokens stay: a later claim still pays, and nothing it pays is counted.
 
 Bets are for the owner only. A market's creator sets its odds and names its outcome, so a second key that could bet could move the vault's money to itself through a market of its own making.
 
@@ -105,9 +105,9 @@ The cap bounds this problem. It does not remove it. See the known limits.
 
 ### Proven
 
-**110 Rust tests in four files, and 17 checks on the replay engine.** All pass on the current build.
+**112 Rust tests in four files, and 17 checks on the replay engine.** All pass on the current build.
 
-`tests/jupiter.rs` (35), `tests/predict.rs` (30) and `tests/review.rs` (17) run in LiteSVM 0.15.0. They load the built `brake.so` beside the Jupiter Perps and pm-AMM program binaries dumped from mainnet and not modified, with nine mainnet accounts as they stood when fetched: Jupiter's perpetuals, pool, SOL and USDC custodies, their token accounts, the two price accounts, and the USDC mint. The stand-ins in these tests are:
+`tests/jupiter.rs` (35), `tests/predict.rs` (31) and `tests/review.rs` (18) run in LiteSVM 0.15.0. They load the built `brake.so` beside the Jupiter Perps and pm-AMM program binaries dumped from mainnet and not modified, with nine mainnet accounts as they stood when fetched: Jupiter's perpetuals, pool, SOL and USDC custodies, their token accounts, the two price accounts, and the USDC mint. The stand-ins in these tests are:
 
 - signature checks are off, so that Jupiter's own keeper key (`DFZcDnmEYNUK1khquZzx5dQYiEyjJ3N5STqaDVLZ88ZU`) can be named as the signer of keeper instructions;
 - the USDC mint authority is a test key;
@@ -165,14 +165,14 @@ bet sold; getting out is never blocked by the lock
 - **One case overstates a loss.** If a position is being closed for less than was put in, and the price moves in its favour by more than the 10 bps between the close request and its execution, proceeds above the cap are not counted. The booked loss is then larger than the real one.
 - **The second key is perps only.** The reason is given above: whoever creates a market controls its outcome. The second key can still lose up to the limit in any seven days. It can hold a request pending, which makes the owner's own open, close and stake wait, and nothing else. Its requests must name the market's own feed at a bound a keeper fills, so each stands for seconds. `set_trader` never waits, so the owner can remove the key at any moment.
 - **A close that finds a liquidation does not close.** When `perp_close`, `bet_sell` or `bet_claim` finds something to reconcile, it saves it, emits `Settled` and returns without acting, like an open. A caller that sends one close and trusts the result leaves the position open. Read the event and ask again.
-- **An unresolved market holds what cannot be paired.** Trading on a pm-AMM market stops at its end time and only its creator can resolve it. Until he does, the market takes neither a sale nor a claim. Pairs still redeem. Tokens on one side only stay at risk until the owner writes the stake off. If the market later resolves in the vault's favour the claim still pays, and the booked loss stays booked.
-- **A stray outcome token pins rent.** One outcome token sent to the authority by anyone keeps both outcome accounts of that market open after the vault's own exit, about 0.004 SOL, unless the market resolves and a claim burns it. Tokens left by a write-off after the end, or sent in after an earlier one, do the same.
+- **An unresolved market holds what cannot be paired.** Trading on a pm-AMM market stops at its end time and only its creator can resolve it. Until he does, the market takes neither a sale nor a claim. Pairs still redeem. Tokens on one side only stay at risk until the owner writes the stake off, which burns them. If the market would have resolved in the vault's favour, that payout is given up: a write-off before resolution is final.
+- **A stray outcome token pins rent.** One outcome token sent to the authority by anyone keeps both outcome accounts of that market open after the vault's own exit, about 0.004 SOL, unless the market resolves and a claim burns it. Tokens left by a write-off of a resolved market, or sent in after an earlier write-off, do the same.
 - **Every perps action is two transactions.** A request, then a keeper's fill a few seconds later. A request can be turned down or expire after 45 seconds, and then has to be refunded by a keeper or withdrawn with `cancel_request`. No other open or close, and no stake, can be made while it waits. An open and a close need Jupiter's price to be at most 10 seconds old.
 - **Smaller ones.** Positions close whole; there is no partial close, no collateral top-up and no stop order. Six positions and four markets at most. One vault per owner key, and no instruction to close it, so the rent of the vault and its token account stays there and the token chosen at `open_vault` is the token for good. The token must have six decimals but need not be USDC. Jupiter keeps a position account after a full close, so that rent does not come back either. The 20 bps the leverage check sets aside for the way into a position is an allowance, not a reading: the swap into SOL cost 11.6 bps of collateral in the cases tested, and if it ever cost more than 20, Jupiter would record a position opened at the cap slightly above it. `pause` takes any time, however far off, and cannot be undone. A sale or claim that somehow took money out of the vault would be counted as returning zero, not refused. The SDK and the site trade the SOL market only.
 
 ## Review
 
-Two adversarial review passes were run against the Jupiter Perps and pm-AMM binaries, the second on the fixes to the first, each with a test proving every finding. `tests/review.rs` holds those tests. Each now asserts the fixed behaviour or, where a finding was accepted, the limit as it stands.
+Adversarial reviews were run against the Jupiter Perps and pm-AMM binaries: a full pass, a second on the fixes to the first, and a short third on the fixes to the second, each with a test proving every finding. `tests/review.rs` holds those tests. Each now asserts the fixed behaviour or, where a finding was accepted, the limit as it stands.
 
 First pass, on the program as first written:
 
@@ -187,6 +187,8 @@ Second pass, on those fixes:
 - **High: one, fixed.** A close that named the wrong price account went out with no bound and no cap, so it could be parked again, and stakes no longer waited for a pending request: a stake could be taken while a liquidation behind that close went unbooked and unlocked. A close must now name the custody's own feed, and `bet_buy` waits for a pending request.
 - **Medium: three, all fixed.** The same wrong feed let the second key book a healthy position as lost in full and lock the vault, and park a close so that the owner's own close waited. A stake written off before its market ended kept its tokens, so once the loss aged out the same market could hold several limits' worth of stake. A close now goes out unpriced only when Jupiter's accounts cannot be read at all, a stale price is refused, and a write-off before the end burns the vault's tokens.
 - **Low: three, one fixed and two accepted.** Fixed: the price could be 60 seconds old, which left room for an honest close to miss its bound by luck; it is now 10. Accepted: a top-up inside a close no longer needs outside money, since tokens withdrawn and sent straight back count as arrived, but it is still bounded by the cap; and a Jupiter layout change books every close as a total loss and locks. The first pass's accepted items stand.
+
+A third, shorter pass on those fixes confirmed that a close can no longer be sent unpriced by choice (the custody must be the position's own, and the feed the custody names) and that stakes wait for a request. It found one more medium: a write-off after the end time but before the market was resolved still kept the tokens, so stake on several unresolved markets could build up past the limit. A write-off now burns the tokens until the market is resolved.
 
 Tried and found not to work: a fill in the same second as its request, which would have been booked as a refund (Jupiter refuses it twice over); another custody and feed passed to a close to inflate the cap; a stranger creating a request's token account first; `min_out` as a second way to park a close; parking an open, by its bound or by `min_out`.
 
@@ -237,7 +239,7 @@ Runs `anchor build --ignore-keys` and copies the IDL into the SDK. The tests loa
 pnpm test
 ```
 
-Runs `cargo test`. Expect `28 passed`, `35 passed`, `30 passed` and `17 passed` for `accounting`, `jupiter`, `predict` and `review`. Once compiled, the four took about 15, 38, 33 and 21 seconds in the last recorded run.
+Runs `cargo test`. Expect `28 passed`, `35 passed`, `31 passed` and `18 passed` for `accounting`, `jupiter`, `predict` and `review`. Once compiled, the four took about 15, 38, 33 and 21 seconds in the last recorded run.
 
 ```sh
 pnpm test:replay
