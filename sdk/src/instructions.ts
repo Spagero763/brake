@@ -145,7 +145,7 @@ export interface PerpOpen {
 /**
  * Asks Jupiter to open or add to a position. A keeper fills it a few seconds
  * later. `who` is the owner or the trader. Refused while another request
- * waits, and when the market's price cannot be read or is over a minute old.
+ * waits, and when the market's price cannot be read or is over ten seconds old.
  */
 export function perpOpen(vault: Vault, who: PublicKey, open: PerpOpen): TransactionInstruction {
   const position = positionAddress(vault.authority, open.custody, open.side)
@@ -172,9 +172,11 @@ export interface PerpClose {
 }
 
 /**
- * Asks Jupiter to close a whole position. Never refused by a lock or a limit.
- * If the market's price cannot be read the close still goes out, and nothing
- * it returns is counted: the whole cost is booked as lost.
+ * Asks Jupiter to close a whole position. Never refused by a lock or a limit,
+ * only by another request waiting, a price feed other than the market's own,
+ * a price over ten seconds old or a bound no keeper could fill. If Jupiter's
+ * accounts can no longer be read the close still goes out, and nothing it
+ * returns is counted: the whole cost is booked as lost.
  */
 export function perpClose(vault: Vault, who: PublicKey, close: PerpClose): TransactionInstruction {
   const located = locatePosition(vault.authority, close.position)
@@ -259,7 +261,7 @@ function betArgs(trade: BetTrade): Buffer[] {
   return [u8(trade.yes ? 1 : 0), u64(trade.amount), u64(trade.minOut)]
 }
 
-/** Owner only. The stake counts against the weekly limit in full. */
+/** Owner only. The stake counts against the weekly limit in full. Waits while a perps request does. */
 export function betBuy(vault: Vault, market: Market, trade: BetTrade): TransactionInstruction {
   return instruction('bet_buy', betSwap(vault, market), ...betArgs(trade))
 }
@@ -314,7 +316,22 @@ export function betRedeem(vault: Vault, market: Market, pairs: bigint): Transact
   return instruction('bet_redeem', keys, u64(pairs))
 }
 
-/** Books what is left of the stake on a market as lost, at any time. Whatever its tokens pay later is not counted. */
-export function betWriteOff(vault: Vault, market: PublicKey): TransactionInstruction {
-  return instruction('bet_write_off', [signer(vault.owner), rw(vault.address), ro(market)])
+/**
+ * Books what is left of the stake on a market as lost, at any time. Before
+ * the market ends the tokens the vault bought are burned with it; after the
+ * end they stay, and whatever they pay later is not counted.
+ */
+export function betWriteOff(vault: Vault, market: Market): TransactionInstruction {
+  const keys = [
+    signer(vault.owner, true),
+    rw(vault.address),
+    ro(vault.authority),
+    ro(market.address),
+    rw(market.yesMint),
+    rw(market.noMint),
+    rw(tokenAddress(vault.authority, market.yesMint)),
+    rw(tokenAddress(vault.authority, market.noMint)),
+    ro(TOKEN_PROGRAM_ID),
+  ]
+  return instruction('bet_write_off', keys)
 }
