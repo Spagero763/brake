@@ -129,7 +129,7 @@ And since the review: a price bound one unit inside the 50 bps margin refused on
 
 Every walk also deposits, withdraws (a quarter of the time everything, proceeds not yet settled included), sells and tries to stake while a close is pending, moving the mark through the same method the instructions call. In every walk, no trade is accepted over the limit or inside a lock. The honest walk fails itself unless it saw more than 10,000 accepted trades, 10,000 refusals and 10,000 losses. These walks test the bookkeeping against a model of Jupiter, not against Jupiter. The LiteSVM tests are what tie the model to the venue.
 
-**An end-to-end run on a local chain.** `pnpm e2e` drives a fresh vault through the SDK against a local validator and the local keeper. The last recorded run was on the build before the review fixes and has not been repeated on this one. Trimmed:
+**An end-to-end run on a local chain.** `pnpm e2e` drives a fresh vault through the SDK against a local validator and the local keeper. Recorded on the current build, trimmed:
 
 ```
 vault opened: may lose 100.00 USDC in any seven days, leverage up to 50x
@@ -137,12 +137,13 @@ long with 150 USDC of collateral: refused, OverLimit (6003): this would put more
 keeper filled the long
   vault: balance 280.00 | at risk 20.00 | lost 0.00 of 100.00 | room 80.00 | unlocked | request none | perps [20.00] | bets []
 long closed; what the round trip cost is booked as lost
-  vault: balance 299.81 | at risk 0.00 | lost 0.19 of 100.00 | room 99.81 | unlocked | request none | perps [] | bets []
+  vault: balance 299.82 | at risk 0.00 | lost 0.18 of 100.00 | room 99.82 | unlocked | request none | perps [] | bets []
 second long filled: $500 of SOL on 15 USDC
-SOL price moved down 5% to $68.48
+SOL price moved down 5% to $66.71
 long liquidated: its collateral is lost and the vault is locked
-  vault: balance 274.81 | at risk 10.00 | lost 15.19 of 100.00 | room 74.81 | locked 24.0h | request none | perps [] | bets [10.00]
+  vault: balance 274.82 | at risk 10.00 | lost 15.18 of 100.00 | room 74.82 | locked 24.0h | request none | perps [] | bets [10.00]
 new long while locked: refused, Locked (6005): the account is locked; closing is still allowed
+new bet while locked: refused, Locked (6005): the account is locked; closing is still allowed
 bet sold; getting out is never blocked by the lock
 ```
 
@@ -152,7 +153,7 @@ bet sold; getting out is never blocked by the lock
 - **The local chain is a copy with stand-ins.** Jupiter Perps is the mainnet binary with 32 bytes changed: the first of its hardcoded keeper keys, at offset 2,417,152, is replaced by a local key. Prices are written by hand through a 26 line stub loaded at the oracle program's address; the local keeper either mirrors the mainnet feeds every two seconds or holds a price it was told to. USDC is the mainnet mint account with the local key as its mint authority. The pool and custodies are a snapshot, frozen when fetched. Prediction markets are created, seeded and resolved by a local key. The pm-AMM and token metadata programs are unmodified dumps.
 - **Jupiter's keepers have never served this program.** That they serve program-owned accounts at all rests on other programs' transactions on mainnet. One example: in `4mEbeSWUe9rGNvbeJSs3WtEb8s6Ka8NRPiaAosgAR7ZkriuZBm97tSY8SZWC89UR8DdKDMZnpDhPrMcsZE76rfax` the vault program named above creates an increase request by cross-program call, and in `39aPcnvgTQD8TvGjuM2m62V3QjMVBcJT6QsYZKbt2brj5iKEY7DGYQX691ZadkPDYb9N4ZiPw8eRTcPT24kFzxsL`, three seconds later, Jupiter's keeper fills it. The keepers are off chain and closed. Nothing obliges them to serve a new program.
 - **The program depends on layouts Jupiter can change.** It reads Jupiter's position, custody and price accounts and the pm-AMM market account at fixed byte offsets, and builds its calls by hand from fixed discriminators (`jupiter.rs`, `pmamm.rs`). Jupiter Perps is closed source and upgradeable. If a layout moves, Brake reads the wrong bytes. It checks owners, discriminators and lengths, not meaning.
-- **Nothing is audited.** An adversarial review was run and its findings were fixed or accepted, as set out under [Review](#review). A review is not an audit, and the fixes made after the second pass have not been reviewed.
+- **Nothing is audited.** An adversarial review was run and its findings were fixed or accepted, as set out under [Review](#review). A review is not an audit, and the fix made after the third pass has not been reviewed.
 
 ### Known limits
 
