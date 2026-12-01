@@ -1,0 +1,126 @@
+{
+  "repository": "https://github.com/Spagero763/brake",
+  "program": {
+    "command": "cargo test --no-fail-fast -j 4 -- --nocapture",
+    "at": "2026-12-01T17:50:21.353Z",
+    "commit": "c83ae26",
+    "commitAssumed": true,
+    "uncommitted": false,
+    "build": "6d760e3fd816e458d87d4f7e2720e1fbcdc04709acb2d15b50fc1c45c04d8033"
+  },
+  "engine": {
+    "command": "pnpm test:replay",
+    "at": "2026-12-01T17:52:58.967Z",
+    "commit": "c83ae26",
+    "commitAssumed": false,
+    "uncommitted": false,
+    "build": null
+  },
+  "suites": [
+    {
+      "file": "programs/brake/tests/accounting.rs",
+      "kind": "program",
+      "passed": 39,
+      "failed": 1,
+      "ignored": 0,
+      "failures": [
+        "phoenix_never_loses_more_than_the_limit_with_strangers_at_every_step"
+      ]
+    },
+    {
+      "file": "programs/brake/tests/jupiter.rs",
+      "kind": "program",
+      "passed": 35,
+      "failed": 0,
+      "ignored": 0,
+      "failures": []
+    },
+    {
+      "file": "programs/brake/tests/phoenix.rs",
+      "kind": "program",
+      "passed": 31,
+      "failed": 0,
+      "ignored": 0,
+      "failures": []
+    },
+    {
+      "file": "programs/brake/tests/predict.rs",
+      "kind": "program",
+      "passed": 31,
+      "failed": 0,
+      "ignored": 0,
+      "failures": []
+    },
+    {
+      "file": "programs/brake/tests/review.rs",
+      "kind": "program",
+      "passed": 18,
+      "failed": 0,
+      "ignored": 0,
+      "failures": []
+    },
+    {
+      "file": "programs/brake/tests/unmet.rs",
+      "kind": "program",
+      "passed": 0,
+      "failed": 2,
+      "ignored": 0,
+      "failures": [
+        "a_funding_loss_made_good_before_the_next_call_is_booked",
+        "it_does_not_carry_the_account_past_the_weekly_limit"
+      ]
+    },
+    {
+      "file": "sdk/src/replay.test.ts",
+      "kind": "engine",
+      "passed": 83,
+      "failed": 0,
+      "ignored": 0,
+      "failures": []
+    }
+  ],
+  "walks": {
+    "walks": 18000,
+    "steps": 8000000
+  },
+  "binaries": [
+    {
+      "venue": "jupiter",
+      "file": "perps.so",
+      "bytes": 2586336,
+      "sha256": "3f3e98031af3e52cd970b7095d9d705c35029f676e4976bca996ca403bc55bd1"
+    },
+    {
+      "venue": "phoenix",
+      "file": "ember.so",
+      "bytes": 66624,
+      "sha256": "1bafaf00502564a5dd86325e4cfaece61847d2aaea03d58241bcc0dae4f333f6"
+    },
+    {
+      "venue": "phoenix",
+      "file": "eternal.so",
+      "bytes": 3398920,
+      "sha256": "1e4e46af555c83e51cf97a61ce7f62a055e9cf01e6a9f9b023811913d2e0cc31"
+    },
+    {
+      "venue": "predict",
+      "file": "pm_amm.so",
+      "bytes": 1513032,
+      "sha256": "cd12a8a7ec8a5b4e4654a17464b730086a31c864d5901ae5be43d63bb0b3a457"
+    },
+    {
+      "venue": "predict",
+      "file": "token_metadata.so",
+      "bytes": 707448,
+      "sha256": "99ee61a5159e15a359b01298b52c9f9f912eb19e47bdfe83987c16de52a4b1ff"
+    }
+  ],
+  "snapshots": [
+    {
+      "venue": "jupiter",
+      "accounts": 9,
+      "slot": 471496599,
+      "time": 1795125930
+    }
+  ]
+}

@@ -1,43 +1,20 @@
 <!doctype html>
-<!-- The picture a shared link shows. Open /scripts/og.html on the dev server in a 1200 by 630 window, wait for the gauge to settle, and save the screenshot as public/og.png. -->
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <title>Brake, preview picture</title>
-    <style>
-      html { background: #0d0e0f }
-      body { width: 1200px; height: 630px; overflow: hidden }
-    </style>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module">
-      import '@fontsource-variable/funnel-display/index.css'
-      import '@fontsource-variable/hanken-grotesk/index.css'
-      import '@fontsource-variable/martian-mono/wdth.css'
-      import '/src/index.css'
-      import { createElement as h } from 'react'
-      import { createRoot } from 'react-dom/client'
-      import { reason } from '/src/lib/reasons.ts'
-      import { Gauge } from '/src/ui/Gauge.tsx'
-
-      // the moment the landing page stops on: a trade asks for more than the room, and is held at the line
-      const refusal = { ...reason('OverLimit'), detail: '$420.00 asked, $260.00 of room' }
-
-      createRoot(document.getElementById('root')).render(
-        h(
-          'div',
-          { style: { padding: '40px 64px 0' } },
-          h(
-            'div',
-            { className: 'flex items-center gap-1.5' },
-            h('span', { className: 'display', style: { fontSize: 30, letterSpacing: '-0.03em', lineHeight: 1 } }, 'Brake'),
-            h('span', { className: 'bg-signal', style: { width: 4, height: 26 } }),
-          ),
-          h('h1', { className: 'display', style: { fontSize: 74, marginTop: 28, maxWidth: 940 } }, 'A trading account that cannot lose more than the limit you set.'),
-          h('div', { style: { marginTop: 32 } }, h(Gauge, { size: 'hero', limit: 500, lost: 240, risk: 0, ghost: 420, refusal })),
-        ),
-      )
-    </script>
-  </body>
-</html>
+<!-- The share picture. Open at 1200 by 630 and save as public/og.png. -->
+<meta charset="utf-8" />
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@700;800&family=Martian+Mono:wdth,wght@75,400&display=block" rel="stylesheet" />
+<style>
+  body { margin: 0; width: 1200px; height: 630px; background: #e3e1db; color: #17181a; font-family: 'Sofia Sans Condensed', sans-serif; position: relative; overflow: hidden; }
+  .out { position: absolute; left: 930px; top: 0; right: 0; bottom: 0; border-left: 4px solid #e5190b; background-image: repeating-linear-gradient(135deg, rgba(23, 24, 26, 0.09) 0 1px, transparent 1px 9px); }
+  .mark { position: absolute; left: 64px; top: 52px; font-size: 44px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 7px; }
+  .mark i { width: 5px; height: 36px; background: #e5190b; }
+  h1 { position: absolute; left: 64px; top: 138px; margin: 0; width: 820px; font-size: 104px; line-height: 0.94; font-weight: 700; letter-spacing: -0.015em; }
+  .track { position: absolute; left: 64px; top: 478px; width: 866px; height: 88px; background: #d5d2ca; }
+  .lost { position: absolute; left: 0; top: 0; bottom: 0; width: 22%; background: #17181a; }
+  .risk { position: absolute; left: 22%; top: 0; bottom: 0; width: 46%; background: #d5e2ea repeating-linear-gradient(135deg, #2d6587 0 2px, transparent 2px 8px); outline: 2px solid #2d6587; outline-offset: -2px; }
+  .limit { position: absolute; left: 962px; top: 52px; font: 400 64px 'Martian Mono'; font-stretch: 75%; color: #b8130a; }
+</style>
+<div class="out"></div>
+<div class="mark">Brake<i></i></div>
+<h1>An account that cannot lose more than its weekly limit.</h1>
+<div class="track"><div class="lost"></div><div class="risk"></div></div>
+<div class="limit">$100</div>

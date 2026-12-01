@@ -1,0 +1,210 @@
+{
+  "readAt": "2026-12-01T17:50:13.821Z",
+  "wallet": "ApkGUZSJDLZxduDEYpaDf3gwt3GayezLJKZSVtAUhcye",
+  "limit": 100,
+  "start": 1782086400,
+  "open": {
+    "lost": 0.08,
+    "atRisk": 7.56
+  },
+  "fills": [
+    {
+      "time": 1782197031,
+      "action": "decrease",
+      "market": "SOL",
+      "side": "short",
+      "size": 246.47,
+      "verdict": "allowed",
+      "signature": "tx6fiVfv1M35gSD39kxY4S5hryzQJXYhyL5Ba65gbdfxFru3LFy1LanXAr8Tc2KsZh8YTdKp1UKNG275FHvXrH5",
+      "result": 4.27,
+      "collateral": 0,
+      "before": {
+        "lost": 0.08,
+        "atRisk": 7.56
+      },
+      "after": {
+        "lost": 0.08,
+        "atRisk": 7.56
+      }
+    },
+    {
+      "time": 1782248718,
+      "action": "increase",
+      "market": "SOL",
+      "side": "short",
+      "size": 286.89,
+      "verdict": "allowed",
+      "signature": "2iGcRpQErkb2thPvgfFoJVdUZaZxd857gWhUQ8rdwv4jx8qr2QtW2Vx78B3hjabkfxP3C7Mm6tzhzYbZVUcGY8jW",
+      "collateral": 4.37,
+      "before": {
+        "lost": 0.08,
+        "atRisk": 7.56
+      },
+      "after": {
+        "lost": 0.17,
+        "atRisk": 11.84
+      }
+    },
+    {
+      "time": 1782322479,
+      "action": "decrease",
+      "market": "SOL",
+      "side": "short",
+      "size": 286.89,
+      "verdict": "allowed",
+      "signature": "2AoHrFHoEa3mZCoHmJuMjwVqhtzqGoCfu4e9tkmtQChaG9KRGcsSZ7hcwbWbBm4uP6DC3L4DoLbAYcSjzYYFk2p9",
+      "result": 14.69,
+      "collateral": 0,
+      "before": {
+        "lost": 0.17,
+        "atRisk": 11.84
+      },
+      "after": {
+        "lost": 0.17,
+        "atRisk": 11.84
+      }
+    },
+    {
+      "time": 1782330050,
+      "action": "increase",
+      "market": "SOL",
+      "side": "short",
+      "size": 505.88,
+      "verdict": "allowed",
+      "signature": "5HD5QZmtR5RS4BBjNstp2XQhGTCJ9wrvGQz4YFKfvnjRgCEtBCbGAPoSnMqgFzDGt4VbtwxBy7WkrqJcMGiDpzRb",
+      "collateral": 14.69,
+      "before": {
+        "lost": 0.17,
+        "atRisk": 11.84
+      },
+      "after": {
+        "lost": 0.33,
+        "atRisk": 26.37
+      }
+    },
+    {
+      "time": 1782368143,
+      "action": "liquidation",
+      "market": "SOL",
+      "side": "short",
+      "size": 505.88,
+      "verdict": "allowed",
+      "signature": "4kDQmGMFV4TKRSf246xD2i6WvdeWQRQiVfrWFr8m9UfLpGzdv6V4Uhzbmh1QWXsGMuA6poKjkmNtafADV4ZpNANA",
+      "result": -28.51,
+      "collateral": 0,
+      "before": {
+        "lost": 0.35,
+        "atRisk": 26.35
+      },
+      "after": {
+        "lost": 26.7,
+        "atRisk": 0
+      }
+    },
+    {
+      "time": 1782368458,
+      "action": "increase",
+      "market": "SOL",
+      "side": "short",
+      "size": 273.63,
+      "verdict": "lock",
+      "signature": "pQJLabqxA2GaVY9sZYq4XnCGCFSL39WRUGPtDok24gBnaDBBR7go9HrW4AVPaGWoJg4i7gbSarfLg1UXVsdLXL8",
+      "refused": {
+        "room": 73.3,
+        "lockedUntil": 1782454543,
+        "fate": "closed",
+        "result": 13.54
+      },
+      "collateral": 18.68,
+      "before": {
+        "lost": 26.7,
+        "atRisk": 0
+      },
+      "after": {
+        "lost": 26.7,
+        "atRisk": 0
+      }
+    },
+    {
+      "time": 1782407760,
+      "action": "increase",
+      "market": "SOL",
+      "side": "short",
+      "size": 463.91,
+      "verdict": "lock",
+      "signature": "2ATwAan1YKw5ABU7jJDnXcxRL1WuCJU52Zw3nr7i6cqfGgcg2YWCVVm59Ytdi9ixUu1NTWww2nUPtHeN11SQJ5SJ",
+      "refused": {
+        "room": 73.3,
+        "lockedUntil": 1782454543,
+        "fate": "liquidated",
+        "result": -18.37
+      },
+      "collateral": 31.58,
+      "before": {
+        "lost": 26.7,
+        "atRisk": 0
+      },
+      "after": {
+        "lost": 26.7,
+        "atRisk": 0
+      }
+    },
+    {
+      "time": 1782657772,
+      "action": "deposit",
+      "market": "",
+      "side": "long",
+      "size": 298.34,
+      "verdict": "limit",
+      "signature": "collateral:429471594:650:6",
+      "collateral": 73.38,
+      "before": {
+        "lost": 26.62,
+        "atRisk": 0
+      },
+      "after": {
+        "lost": 26.62,
+        "atRisk": 73.38
+      }
+    },
+    {
+      "time": 1782657810,
+      "action": "increase",
+      "market": "SOL",
+      "side": "short",
+      "size": 1979.53,
+      "verdict": "limit",
+      "signature": "5S7AzeM7EW7WXMLZqBzQwzRyiKYrYYaftJohUbTGWmqFj1dJXuexdykJSrvA1f7QpiNZzEeUJb7kR4cKvuZY7TTM",
+      "refused": {
+        "room": 73.38,
+        "lockedUntil": null,
+        "fate": "closed",
+        "result": -113.77
+      },
+      "collateral": 306.07,
+      "before": {
+        "lost": 26.62,
+        "atRisk": 73.38
+      },
+      "after": {
+        "lost": 26.62,
+        "atRisk": 73.38
+      }
+    }
+  ],
+  "locks": [
+    [
+      1782368143,
+      1782454543
+    ]
+  ],
+  "close": {
+    "lost": 26.62,
+    "realLost": 40.88
+  },
+  "leftOut": 2,
+  "whole": {
+    "refused": 93,
+    "won": 43
+  }
+}
