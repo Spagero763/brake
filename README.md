@@ -1,16 +1,16 @@
 # Brake
 
-Brake is a Solana program that holds a trader's USDC, places their trades on Jupiter Perps and on the pm-AMM prediction market through accounts only the program can sign for, and refuses any trade that breaks three rules the owner set beforehand.
+Brake is a Solana program that holds a trader's USDC, places their trades on Jupiter Perps, on Phoenix perps and on the pm-AMM prediction market through accounts only the program can sign for, and refuses any trade that breaks three rules the owner set beforehand.
 
-It runs today against the real Jupiter Perps and pm-AMM binaries in tests and on a local chain. It is not on mainnet and it is not audited. What that leaves unproven is set out under [What is proven and what is not](#what-is-proven-and-what-is-not).
+It runs today against the real Jupiter Perps, Phoenix and pm-AMM binaries in tests, and against Jupiter Perps and the pm-AMM on a local chain. It is not on mainnet and it is not audited. What that leaves unproven is set out under [What is proven and what is not](#what-is-proven-and-what-is-not).
 
 ## The three rules
 
 As `programs/brake/src/state.rs` implements them.
 
-**1. A weekly loss limit.** An open or a bet is accepted only if its collateral or stake is no more than `weekly_loss - (lost + at_risk)`.
+**1. A weekly loss limit.** An open, a bet or a move of money into Phoenix is accepted only if its collateral, stake or amount is no more than `weekly_loss - (lost + at_risk)`.
 
-- `at_risk` is collateral and stakes sent out and not yet returned or written off. A request no keeper has filled yet counts.
+- `at_risk` is collateral and stakes sent out and not yet returned or written off. A request no keeper has filled yet counts. So does everything moved into the Phoenix account, from the moment it moves: Phoenix never holds more of the vault's money than the limit had room for.
 - `lost` is the sum of eight daily buckets keyed by UTC day. A loss goes into the bucket of the day it is booked, and that bucket is cleared at the start of the eighth UTC day after. So a loss counts for at least seven days and at most eight. Eight calendar buckets is the smallest number that covers every 168 hour span.
 - Money coming back first pays down what was put in. Anything beyond that is ignored. No instruction adds winnings to the limit or takes them off `lost`.
 
@@ -18,25 +18,33 @@ As `programs/brake/src/state.rs` implements them.
 
 - a position that is gone with no close request of the vault's behind it. Only the program can ask to close, so this is a liquidation, and the whole collateral is booked as lost;
 - a close that returned less than a tenth of what was put in, which includes a position liquidated while its close was waiting;
-- an add that filled after the position under it had been liquidated.
+- an add that filled after the position under it had been liquidated;
+- a Phoenix position that is gone or different from how the program last left it. Only the program can trade the account, so somebody else closed it: a liquidator, Phoenix's backstop, or Phoenix itself.
 
-While locked, `perp_open` and `bet_buy` fail with `Locked`. `perp_close`, `bet_sell`, `bet_redeem`, `bet_claim`, `bet_write_off`, `cancel_request` and `withdraw` never read the lock or the limit. The owner can make the lock longer with `pause` and cannot make it shorter. A lost bet does not lock.
+While locked, `perp_open`, `bet_buy`, `phoenix_deposit` and a `phoenix_order` that adds risk fail with `Locked`. `perp_close`, `bet_sell`, `bet_redeem`, `bet_claim`, `bet_write_off`, `cancel_request`, `withdraw`, `phoenix_withdraw` and a reduce-only `phoenix_order` never read the lock or the limit. The owner can make the lock longer with `pause` and cannot make it shorter. A lost bet does not lock, and neither does a loss on Phoenix that the vault's own order realised.
 
 **3. Tightening is instant, loosening takes 72 hours.** When `set_rules` asks for a higher limit or a higher leverage cap, the rules in force become the lower of old and new in each field at once, and the requested rules are queued. They take effect at the first instruction that touches the vault 72 hours or more later. Rules that loosen nothing apply in the same transaction and cancel anything queued. A second loosening request replaces the first and restarts the wait.
 
 The rules struct has one more field, a leverage cap. Position size after a trade may not exceed the cap times what backs the position. For a new position that is the collateral, less Jupiter's open fee on the size and less 20 bps of the collateral for what the way in costs besides (the swap into SOL on a long, USDC priced under a dollar). For an add it is that, plus the lesser of what was already put in and what the position is worth at Jupiter's price now. So a losing position cannot be levered back up, a winning one earns no extra size, and a position opened at the cap is not recorded by Jupiter above it.
 
-**An optional second key.** The owner can name a `trader` key. It may call `perp_open`, `perp_close` and `cancel_request`, inside the same rules, and nothing else.
+On Phoenix the same cap is judged after the fill, in the same instruction: what the open positions cost to enter may not exceed the cap times the program's own book of the account. Collateral anyone else put in the account backs nothing.
+
+**An optional second key.** The owner can name a `trader` key. On Jupiter it may call `perp_open`, `perp_close` and `cancel_request`. On Phoenix it may move money between the vault and the Phoenix account and place orders. All of it is inside the same rules. It cannot withdraw from the vault, change a rule or change itself.
+
+The owner can also give that key a share of what its trading on Phoenix brings home, which makes the vault a funded account: see [A funded account](#a-funded-account). A key with a share may not open on Jupiter.
 
 | Instruction | Owner | Second key | Anyone |
 |---|---|---|---|
-| `perp_open`, `perp_close`, `cancel_request` | yes | yes | no |
+| `perp_open` | yes | yes, while it has no share | no |
+| `perp_close`, `cancel_request` | yes | yes | no |
+| `phoenix_deposit`, `phoenix_order`, `phoenix_withdraw` | yes | yes | no |
+| `claim_share` (pays the second key only) | yes | yes | no |
 | `bet_buy`, `bet_sell`, `bet_redeem`, `bet_claim`, `bet_write_off` | yes | no | no |
-| `withdraw`, `withdraw_sol` | yes | no | no |
-| `set_rules`, `set_trader`, `pause` | yes | no | no |
-| `deposit`, `settle` | yes | yes | yes |
+| `withdraw`, `withdraw_sol`, `phoenix_register` | yes | no | no |
+| `set_rules`, `set_trader`, `set_share`, `pause` | yes | no | no |
+| `deposit`, `settle`, `phoenix_sync` | yes | yes | yes |
 
-None of the parts is new. Centralised exchanges ship cool-off locks, and a closed-source vault program on mainnet (`8fVxzfLyPrATjNCcVpR2jPJAeSiJCKxwo6BLq2KrNUis`) already wraps Jupiter Perps behind a cooldown. What is different here: the limit is on money lost and at risk, not on time; a perps venue and a prediction market count against the same number; loosening is delayed by the program that holds the money; and the source is open.
+None of the parts is new. Centralised exchanges ship cool-off locks, and a closed-source vault program on mainnet (`8fVxzfLyPrATjNCcVpR2jPJAeSiJCKxwo6BLq2KrNUis`) already wraps Jupiter Perps behind a cooldown. What is different here: the limit is on money lost and at risk, not on time; two perps venues and a prediction market count against the same number; loosening is delayed by the program that holds the money; and the source is open.
 
 ## How it works
 
@@ -59,6 +67,8 @@ Brake is in none of those keeper transactions. It is never called when a request
 Every trade instruction (`perp_open`, `perp_close`, `bet_buy`, `bet_sell`, `bet_claim`) must be passed the position account of every open slot, in slot order, followed by the pending request if there is one. The program checks each against the addresses it stored, reads them, and reconciles the books before it looks at the trade.
 
 If reconciling learned anything, the instruction emits `Settled`, saves the new state and returns `Ok` without trading. The caller asks again and is judged against the new books. The reason is that a failed transaction saves nothing: an instruction that found a liquidation and then failed the trade with `Locked` would throw the lock away with it.
+
+Once the vault has a Phoenix account, `perp_open` and `bet_buy` are passed it as well, after Jupiter's accounts, and the instructions that add risk on Phoenix are passed Jupiter's. An instruction that adds risk on one venue looks at all of them first, so a liquidation on one cannot be slipped past by trading on another before anyone has recorded it.
 
 `bet_redeem` and `bet_write_off` are passed no positions and reconcile nothing. They are ways out that touch only the bet, and they must keep working if Jupiter's position layout ever stops being readable.
 
@@ -88,6 +98,42 @@ Until the market is resolved, the tokens the vault bought are burned in the same
 
 Bets are for the owner only. A market's creator sets its odds and names its outcome, so a second key that could bet could move the vault's money to itself through a market of its own making.
 
+### The Phoenix leg
+
+Phoenix perps is an order book with cross margin. A trader has one account there, which holds USDC collateral and every position, and realised profit and loss, fees and funding all land in that one collateral figure. An order is matched in the transaction that sends it. There is no request and no keeper.
+
+**The account.** `phoenix_register` gives the vault a Phoenix trader account whose authority and whose trading key are both the vault's authority address. Nobody else can place an order or withdraw: not the owner's wallet and not the second key. Phoenix lets anyone register the account of anyone's authority and choose its settings, so an account that already exists is taken only after both of those fields are checked and it is seen to hold no position. A new account is frozen. Unfreezing it takes the signature of a key Phoenix holds, which Phoenix gives through its own onboarding service. The program cannot do that step and says so: a deposit into a frozen account is refused with `PhoenixFrozen`.
+
+**Money in, money out.** `phoenix_deposit` wraps the vault's USDC into Phoenix's collateral token through Ember, Phoenix's own wrapper, and deposits it. `phoenix_withdraw` does the reverse, into the vault's own token account and nowhere else: the accounts on the way are fixed by address or checked afterwards. A deposit is a new risk like any other: it reconciles the other venues first, waits for a pending request, and is refused inside a lock or over the limit. A withdrawal is a way out and reads none of that.
+
+**An order.** `phoenix_order` sends one market order that fills at once, at the caller's price bound or better, or does nothing. Nothing rests on the book and there are no stops. After the fill, in the same instruction, the program reads the account back. An order that adds risk is refused, which undoes the fill, if what the positions cost to enter is more than the leverage cap times the book, if winnings sitting in the account do not fit under the limit, or if more than four positions are open. A reduce-only order is passed to Phoenix as one, is checked afterwards to have grown or turned no position, needs none of Jupiter's accounts and reads no lock and no limit.
+
+**The book.** Anyone at Phoenix can move collateral into anyone's account, and anyone can send SOL to it and have Phoenix count it as margin. So the account's balance is never read as the vault's money. The program keeps a book instead: what it moved in, less what it took out, plus the change in collateral across each of its own calls, which is exactly that call's realised result, fees and funding. Collateral above the book is somebody else's. It is never counted as coming back, it never lowers a booked loss, and it backs no extra size. When the book falls below what was reserved against the limit, the difference is booked as lost that day.
+
+**What happens between calls.** Three things can change the account with no call into the program, and each is learned at the next call or by `phoenix_sync`, which anyone may send.
+
+- Funding is settled by whoever touches the account next, a stranger included. Phoenix keeps the running total on the position itself, where nobody can add to it, so the program books the change in that figure, whatever was added to the balance alongside.
+- A position can be closed by somebody else. Nothing in the account says so: a liquidated account and one its owner closed look the same. But only the program can trade it, so a position that is gone or different was not closed by the vault. The account does not say at what price, and the balance can be topped up to look whole, so everything counted there is booked as lost and the vault locks for 24 hours.
+- What is left in a written-off account is held at risk until it is withdrawn. Otherwise it could wait out the window as margin and be lost a second time. Lost again inside Phoenix, it is booked again.
+
+**Winnings.** A gain raises the book and nothing else. No more is at risk and no less is lost. While it sits in Phoenix it is margin, so before any order adds risk there, the whole book has to fit under the limit, and is then counted in full. If it does not fit the order is refused with `PhoenixExcess` until the excess is back in the vault. There is no automatic sweep: it would add a withdrawal to every winning close, and a withdrawal can fail for reasons that are Phoenix's.
+
+**A withdrawal Phoenix queues.** When Phoenix's shared withdrawal budget is short it does not refuse a withdrawal. It queues it, and pays it later through the authority's token account, which anyone can send to, with no call into the program. The program refuses that with `WithdrawQueued`, which undoes the request, so the state never exists.
+
+**Compute.** Measured in the tests, on an exchange that is nearly empty, and moving by a few hundred units from run to run with the keys: 73,818 units for an order that adds risk with two Jupiter positions to reconcile, of which 31,442 are the program's own; 76,024 for a reduce-only order; 49,284 for a deposit; 70,449 for a withdrawal; 11,689 for a sync; between 53,860 and 71,860 to register, which derives two addresses. Phoenix's own share is far higher on mainnet for an order, about 166,000 by cross-program call against 41,000 here, so an order is about 200,000 there and the client should ask for 400,000. A mainnet withdrawal costs Phoenix about what it costs here: 21,531 and 21,683 units in two mainnet transactions read back, against about 24,000.
+
+### A funded account
+
+The owner can give the second key a share, in basis points, of what its trading on Phoenix brings home. The owner is then a funder: the second key trades the account inside the limit, cannot take anything out, and is owed its share of the gains.
+
+The share is reckoned on cash. `banked` is what Phoenix has returned to the vault, as counted by the book, less what was sent. Money still in Phoenix counts as nothing, so a gain is a gain only once the stake that made it is home too, and a claim cannot be timed around an open position. A share accrues when `banked` rises above the most it has ever been, at the rate in force at that moment, and only inside `phoenix_withdraw`: out of money that has just come back, never out of a deposit and never out of a balance somebody added to.
+
+What has accrued is `owed`. No instruction can take the vault's token balance below it: not `withdraw`, not a perps open, not a stake, not a deposit into Phoenix. `claim_share` pays it to a token account the second key owns, and either key may send it.
+
+Raising the share is instant. Lowering it, or replacing the key, takes from the second key, so both are refused while the vault has anything in Phoenix. By the time nothing is there every gain has been counted at the old rate. Replacing the key also needs it paid. A funder in a hurry can stop new risk at once with `pause`, close the positions and bring the money home himself, which is what accrues the share, and then replace the key. A wait of 72 hours would protect less: the funder could keep margin tied up for the length of it.
+
+Faking a gain does not pay. Collateral sent to the Phoenix account is never in the book. Tokens sent to the vault are not `banked`. A trade against one's own second account on an empty book does move money into the vault, and the other account pays all of it and Phoenix's fees on both sides: measured, moving 198.88 across cost the other account 200.16 and earned a 50% share of 99.44. At a share of 100% it costs the fees.
+
 ## The decision that shaped the accounting
 
 A token account accepts transfers from anyone. So does an outcome token account. If the program read "the balance went up" as "money came back", the owner could hide a loss from his own limit by sending tokens in from another wallet at the right moment.
@@ -98,14 +144,15 @@ So no balance a stranger can add to is ever read, on its own, as proceeds. What 
 - **Proceeds of a close.** These do arrive as a balance change, so they are believed only up to a cap. The cap is fixed when the close is requested: the position's value at Jupiter's own price for that market (the feed the custody account names, at most 10 seconds old), less the close fee, less the borrow fee the position owes by the custody's own counter, plus 10 bps of size for price movement before the keeper executes. Whatever arrives above the cap is not counted. When Jupiter's custody or feed account cannot be read at all the cap is zero.
 - **Bets.** The vault tracks how many YES and NO tokens it bought itself. When a sale includes tokens someone else sent in, only the vault's share of the proceeds is counted. A claim counts at most one unit per tracked winning token. A redeemed pair counts only when both of its tokens are tracked.
 - **Anything the program moves itself.** A deposit, a withdrawal or a bet's return inside a pending close moves the close's mark by the same amount, so none of it can pass for proceeds or hide them. A deposit made through the program is not a top-up.
+- **Phoenix.** The collateral in the trader account is such a balance, and so is every figure Phoenix derives from it. The program keeps its own book of the account, moved only by what it sent, what it took out, the change across its own calls and the funding figure Phoenix keeps on each position. A withdrawal counts as coming back only up to that book.
 
-The cap bounds this problem. It does not remove it. See the known limits.
+On Jupiter the cap bounds this problem. It does not remove it. On Phoenix the book removes it for everything but one case. Both are under the known limits.
 
 ## What is proven and what is not
 
 ### Proven
 
-**112 Rust tests in four files, and 17 checks on the replay engine.** All pass on the current build.
+**157 Rust tests in six files, and 83 checks on the replay engine.** On the current build 154 of the Rust tests pass. Three fail, and are meant to: they state one thing the books are asked to guarantee and do not, which is set out under [Known limits](#known-limits) as funding counted net between two looks. Two of them are `tests/unmet.rs`, which is nothing else, and the third is a random walk in `tests/accounting.rs`.
 
 `tests/jupiter.rs` (35), `tests/predict.rs` (31) and `tests/review.rs` (18) run in LiteSVM 0.15.0. They load the built `brake.so` beside the Jupiter Perps and pm-AMM program binaries dumped from mainnet and not modified, with nine mainnet accounts as they stood when fetched: Jupiter's perpetuals, pool, SOL and USDC custodies, their token accounts, the two price accounts, and the USDC mint. The stand-ins in these tests are:
 
@@ -118,7 +165,19 @@ Among the things these show: a position owned by the authority and booked at ris
 
 And since the review: a price bound one unit inside the 50 bps margin refused on open and on close for both sides, and one at the margin filled by Jupiter; an open and a close refused against a stale price or another market's, so that no caller can send a close unpriced; a close against a feed with another owner, discriminator or length going through with a cap of zero and booking the whole cost; a stake refused while a request waits, and a liquidation behind a waiting close locking before the next stake; a deposit, a withdrawal, a sale, a claim and a redemption inside a pending close each leaving the booked loss exact, to the unit; proceeds withdrawn before they were settled still counted; the cap matching Jupiter's own two counters for the borrow fee after 14 days, for a long and a short; a vault opening over a token account a stranger created first, and refused for a token of five or nine decimals; pairs redeemed in a market past its end that nobody resolved; pairs made with tokens sent in paying nothing down; a stake written off while its market still trades taking its tokens with it, so stake in one market cannot build past the limit, and one written off after the end leaving them; a write-off naming another market's tokens refused; an add to a position 15% down refused at a size the old check allowed; a position opened at the cap recorded by Jupiter under it.
 
-`tests/accounting.rs` (28) uses no chain. It drives the program's own `Vault` methods inside a small model that plays the parts the program cannot see (keepers filling, refunding and liquidating, strangers sending tokens in, time passing) and keeps its own record of what was really lost. Four of the tests are random walks, 11,000 walks and 4.6 million steps in all:
+`tests/phoenix.rs` (31) runs in the same harness, with the Phoenix perps engine and Ember loaded as dumped from mainnet and not modified. The exchange they run is not a copy of mainnet. It is built from nothing under those binaries, at Phoenix's real addresses, by replaying the setup instructions Phoenix publishes for local testing (`tests/fixtures/phoenix/localnet.json`). The stand-ins are:
+
+- every exchange authority, the oracle, the makers and the three markets (BTC, ETH and SOL, with that file's risk settings and fees) are that file's test keys and values, and all liquidity is one test maker's resting orders;
+- where the file makes a mint of its own for Ember to wrap, the test USDC is named instead, so one vault can trade all three venues in a test;
+- the exchange is switched to gated, mainnet's setting, and activation is signed by a throwaway key that the local exchange authority gave the onboarding permission, with the same instruction and accounts Phoenix's own key signs on mainnet;
+- the withdrawal fee and the deposit cooldown are set to mainnet's, through Phoenix's own instruction;
+- for the one test of SOL as collateral, 320 bytes of settings are copied from mainnet's global config into the local one, because the deployed binary refuses the file's own way of setting them;
+- two tests write over the vault's trader account, to make what only Phoenix could bring about: a trading key that is not the authority, and a layout the program cannot read;
+- signature checks are off, as in the other tests. Phoenix decides who may act from the signer flags, which are set as they would be.
+
+Among the things these show: an account registered through the program owned by the authority alone, frozen, refused a deposit by name, and activated by nobody but the permitted key; an account a stranger registered first taken, and one with another trading key refused; money moved in at risk at once and refused one unit over the limit; an order filled and booked to the unit in one transaction; an order over the leverage cap refused with the trader account, the order book, the market map, the exchange config and the vault byte for byte as before, and accepted one lot under the cap; a close at a loss booked exactly and the rest counted home; a win leaving the limit where it was, a new order refused until the excess is home, and the refused fill undone; a liquidation by a key that holds nothing at Phoenix found by the next order, which saves the lock and trades nothing, and by a Jupiter open and by a bet likewise; what is left after it held at risk and withdrawn as plain balance; a Jupiter liquidation locking Phoenix; one limit across a bet, a Jupiter position and Phoenix; Phoenix waiting for a Jupiter request, and money coming home inside a pending close not passing for its proceeds; a stranger's collateral transfer of exactly the loss hiding none of it; a stranger's 10,000 of collateral and a stranger's SOL backing no extra size; a withdrawal Phoenix would queue refused with the queue byte for byte as before; funding settled by a stranger booked to the unit whatever he added, for funding paid and received; a reduce-only order closing through a lock and never turning a position; the second key refused every instruction it does not have, and both wallets refused by Phoenix itself; money leaving Phoenix arriving nowhere but the vault; a share accruing as winnings come home, kept from the owner by every door, paid only to the second key, earned only above the mark, and not lowered over money still in Phoenix; and the two trades against one's own other account, measured.
+
+`tests/accounting.rs` (40) uses no chain. It drives the program's own `Vault` methods inside a small model that plays the parts the program cannot see (keepers filling, refunding and liquidating, strangers sending tokens in, time passing) and keeps its own record of what was really lost. Eight of the tests are random walks. The seven that pass are 18,000 walks and 8.0 million steps:
 
 | Walk | Walks x steps | What is checked |
 |---|---|---|
@@ -126,10 +185,27 @@ And since the review: a price bound one unit inside the 50 bps margin refused on
 | With top-ups | 4,000 x 400 | after every step, real losses are within the limit plus the bounded amount a top-up inside a close can hide |
 | With rule changes | 2,000 x 400 | no open is accepted under a limit looser than the loosest one asked for at least 72 hours earlier |
 | Every span | 1,000 x 600 | for each loss, the seven days ending at that loss are within the limit |
+| Phoenix, alone | 2,000 x 400 | with nobody else in the account, the book is the vault's own money to the unit, and booked loss is real loss to the unit |
+| Phoenix, watched | 4,000 x 500 | with strangers, liquidators and a funder acting at any step and a sync after every transfer in: real losses within the limit, and everything below |
+| Phoenix, every span | 1,000 x 600 | the same, for the seven days ending at each loss |
+| Phoenix, unwatched | 4,000 x 500 | the same with no sync but the walk's own. **Fails**, on funding lost and made good between two calls |
 
 Every walk also deposits, withdraws (a quarter of the time everything, proceeds not yet settled included), sells and tries to stake while a close is pending, moving the mark through the same method the instructions call. In every walk, no trade is accepted over the limit or inside a lock. The honest walk fails itself unless it saw more than 10,000 accepted trades, 10,000 refusals and 10,000 losses. These walks test the bookkeeping against a model of Jupiter, not against Jupiter. The LiteSVM tests are what tie the model to the venue.
 
-**An end-to-end run on a local chain.** `pnpm e2e` drives a fresh vault through the SDK against a local validator and the local keeper. Recorded on the current build, trimmed:
+The Phoenix walks trade all three venues under one limit. Their model holds the account as the exchange would: the vault's own collateral, which takes every loss first, and other people's. Around the program's own deposits, orders and withdrawals it has strangers transfer collateral in, sync collateral of another kind, settle funding either way, liquidate all or part of a position at a loss or close it at a gain; it has the exchange queue a withdrawal, charge a fee, and stop being readable and start again; it starts some accounts with a stranger's collateral already in them; and it has the funder lower the share, replace the key and withdraw at any step. After every step it checks that:
+
+- what is counted at risk is the slots, the Phoenix reserve and what is held, and no more is reserved than the book holds;
+- the book is never more than the vault's own money really in the account;
+- what is really still staked at Phoenix is never more than what is counted at risk there, and real loss plus what is staked is never more than booked loss plus what is counted at risk;
+- booked loss is never less than real loss, each time the program has looked;
+- real losses in the last seven days are within the limit;
+- the share accrued is exactly the share in force times each rise of the program's mark, the mark is never above what really came home, a share never accrues on more than came home in that instruction, and the vault never holds less than it owes;
+- the share is never lowered and the key never replaced over a position or a book that is not empty, and the key never while it is owed;
+- no risk is added on Phoenix inside a lock, over a pending request or past the room the limit had.
+
+The watched walk fails itself unless it saw more than 10,000 accepted trades, refusals, losses, liquidations and top-ups, and 500 walks in which a share accrued. Eight more tests in the file take the Phoenix book through single cases with every figure written out.
+
+**An end-to-end run on a local chain.** `pnpm e2e` drives a fresh vault through the SDK against a local validator and the local keeper. It covers Jupiter Perps and the pm-AMM, not Phoenix. Recorded on the build before the Phoenix leg was added, trimmed:
 
 ```
 vault opened: may lose 100.00 USDC in any seven days, leverage up to 50x
@@ -153,7 +229,12 @@ bet sold; getting out is never blocked by the lock
 - **The local chain is a copy with stand-ins.** Jupiter Perps is the mainnet binary with 32 bytes changed: the first of its hardcoded keeper keys, at offset 2,417,152, is replaced by a local key. Prices are written by hand through a 26 line stub loaded at the oracle program's address; the local keeper either mirrors the mainnet feeds every two seconds or holds a price it was told to. USDC is the mainnet mint account with the local key as its mint authority. The pool and custodies are a snapshot, frozen when fetched. Prediction markets are created, seeded and resolved by a local key. The pm-AMM and token metadata programs are unmodified dumps.
 - **Jupiter's keepers have never served this program.** That they serve program-owned accounts at all rests on other programs' transactions on mainnet. One example: in `4mEbeSWUe9rGNvbeJSs3WtEb8s6Ka8NRPiaAosgAR7ZkriuZBm97tSY8SZWC89UR8DdKDMZnpDhPrMcsZE76rfax` the vault program named above creates an increase request by cross-program call, and in `39aPcnvgTQD8TvGjuM2m62V3QjMVBcJT6QsYZKbt2brj5iKEY7DGYQX691ZadkPDYb9N4ZiPw8eRTcPT24kFzxsL`, three seconds later, Jupiter's keeper fills it. The keepers are off chain and closed. Nothing obliges them to serve a new program.
 - **The program depends on layouts Jupiter can change.** It reads Jupiter's position, custody and price accounts and the pm-AMM market account at fixed byte offsets, and builds its calls by hand from fixed discriminators (`jupiter.rs`, `pmamm.rs`). Jupiter Perps is closed source and upgradeable. If a layout moves, Brake reads the wrong bytes. It checks owners, discriminators and lengths, not meaning.
-- **Nothing is audited.** An adversarial review was run and its findings were fixed or accepted, as set out under [Review](#review). A review is not an audit, and the fix made after the third pass has not been reviewed.
+- **Nothing is audited.** An adversarial review was run and its findings were fixed or accepted, as set out under [Review](#review). A review is not an audit, and the fix made after the third pass has not been reviewed. The Phoenix leg and the funded account were written after it and have been through no review at all.
+- **Phoenix's activation was not exercised.** A new account is frozen until a key Phoenix holds signs for it, through Phoenix's own service. No transaction was sent to mainnet, so that a program-owned authority gets that signature rests on Phoenix's documentation and on other programs' accounts there. In the tests a stand-in key signs, as described above. Phoenix has no devnet.
+- **The Phoenix exchange in the tests is not mainnet's.** It is a fresh exchange under the mainnet binaries with test authorities, three test markets, a test oracle, one maker's liquidity and a test collateral mint. Mainnet's markets, leverage tiers, depth, liquidators and compute are not reproduced. Phoenix's own cost for an order is taken from mainnet transactions, not measured.
+- **Several things Phoenix can do to an account were not run.** A partial liquidation of the size mainnet caps, the backstop taking a position over, a position closed against another trader's, a market closed and settled, and the crank that pays a queued withdrawal: no builder is published for them. The program treats all but the last alike, as a position changed by somebody else, and never lets a withdrawal queue.
+- **Only the SOL market, with one position open at a time, was traded.** Four positions and the other markets are by reading and by the model, not by the binary.
+- **The program depends on layouts Phoenix can change.** It reads the trader account at fixed offsets and builds its calls by hand (`phoenix.rs`). Phoenix perps is closed source, upgradeable, and was last upgraded weeks before this was written. An account the program can no longer read is written off, locked, and takes no new risk; reducing and withdrawing still go out.
 
 ### Known limits
 
@@ -164,12 +245,20 @@ bet sold; getting out is never blocked by the lock
 - **If Jupiter changes its account layout, every close is booked as a total loss.** A close that cannot read the custody or the feed is sent with no check on its bound and a cap of zero. The whole cost is booked as lost and the vault locks, even if the close then pays in full. That overstates the loss, which is the direction the books are allowed to be wrong in. A close sent this way may also be one no keeper fills. It then stands until `cancel_request` is allowed, and holds back other requests and stakes meanwhile.
 - **A price outage holds closes back.** A close needs a price no more than 10 seconds old. If Jupiter's feed stops moving, closes are refused with `StaleOracle` until it moves again. Jupiter cannot fill a close in that state either.
 - **One case overstates a loss.** If a position is being closed for less than was put in, and the price moves in its favour by more than the 10 bps between the close request and its execution, proceeds above the cap are not counted. The booked loss is then larger than the real one.
-- **The second key is perps only.** The reason is given above: whoever creates a market controls its outcome. The second key can still lose up to the limit in any seven days. It can hold a request pending, which makes the owner's own open, close and stake wait, and nothing else. Its requests must name the market's own feed at a bound a keeper fills, so each stands for seconds. `set_trader` never waits, so the owner can remove the key at any moment.
+- **The second key is perps only.** The reason is given above: whoever creates a market controls its outcome. The second key can still lose up to the limit in any seven days. It can hold a request pending, which makes the owner's own open, close and stake wait, and nothing else. Its requests must name the market's own feed at a bound a keeper fills, so each stands for seconds. `set_trader` never waits while the key has no share, so the owner can remove such a key at any moment. A key with a share is replaced only once nothing of the vault's is in Phoenix and it has been paid, which the owner can bring about himself.
+- **Funding is counted net per position between two looks.** Phoenix settles a position's funding whenever anyone touches the account and keeps one running total on the position. Between two of the program's looks at the account, the net of that total is all that exists on chain. So funding a position paid and then received back, each settled by somebody else's transaction before the program looked again, is never booked. In cash nothing is hidden: 30 paid and 30 received leaves the vault's own money where it was, and if 100 is then staked and lost, 100 is what is gone. What cannot be kept is the gross reading used everywhere else in these books, where a loss followed by a gain is still a loss: by that reading the week lost 130 under a limit of 100. What goes unbooked in one stretch is at most the funding received in it and at most the loss before it, and anyone can end a stretch by sending `phoenix_sync`. The one way found to book it gross, writing the account off whenever funding was settled outside a call, would let any stranger force a write-off with a one-unit transfer. Three tests state the gross reading and fail.
+- **On a thin book, either key can trade against an account of its own.** The second key can buy high from itself and sell low to itself, and the vault's loss is its other account's gain: measured, a loss of 201.12 put 199.84 in the other account. The program cannot tell that from a loss to the market. It is booked like one, so the most that can be taken this way is the weekly limit, which is what the funder agreed the key could lose. The owner can do the mirror image to a second key with a share: close its winning position into his own low bid before the gain is home. A share is safe once the money is back in the vault, and either key can bring it back.
+- **A position changed by anyone else is booked as a total loss of what was there.** That includes a liquidation of part of a position, and a position Phoenix closes against another trader at a profit. Nothing on chain says "liquidated" or gives the price, and the balance can be topped up to look whole. What is left in the account is then held at risk until it is withdrawn, and booked a second time if it is lost there first. A stranger who adds collateral to a written-off account adds to what is held, until the owner withdraws it, which he may at once.
+- **Winnings left in Phoenix are margin for what is already open.** They back no new order until they fit under the limit. But a position open when they were made can lose them, and that loss is not booked, because it is not money the vault moved in.
+- **The leverage cap on Phoenix is on entry terms.** It compares what the positions cost to enter with the book, and the book moves only when a result is realised. A position under water can be added to up to the cap as if it were not. Phoenix's own margin check still applies, and counts any collateral a stranger added.
+- **A withdrawal from Phoenix can be held up by Phoenix's budget.** All of Phoenix's traders share one withdrawal budget that refills by the slot. When it is short Phoenix queues, and the program refuses a queued withdrawal. Money then comes back only in amounts the budget can pay at once. Positions can still be closed.
+- **The share is reckoned on Phoenix alone, and on cash.** A second key with a share cannot open on Jupiter, where a gain cannot be measured to the unit. It is paid on a gain only once more has come home than was ever sent, so money left working in Phoenix delays its share. The owner's own Phoenix trades move the same reckoning, both ways.
+- **Phoenix decides whether a vault can use Phoenix at all.** Activation is Phoenix's to give, one account at a time.
 - **A close that finds a liquidation does not close.** When `perp_close`, `bet_sell` or `bet_claim` finds something to reconcile, it saves it, emits `Settled` and returns without acting, like an open. A caller that sends one close and trusts the result leaves the position open. Read the event and ask again.
 - **An unresolved market holds what cannot be paired.** Trading on a pm-AMM market stops at its end time and only its creator can resolve it. Until he does, the market takes neither a sale nor a claim. Pairs still redeem. Tokens on one side only stay at risk until the owner writes the stake off, which burns them. If the market would have resolved in the vault's favour, that payout is given up: a write-off before resolution is final.
 - **A stray outcome token pins rent.** One outcome token sent to the authority by anyone keeps both outcome accounts of that market open after the vault's own exit, about 0.004 SOL, unless the market resolves and a claim burns it. Tokens left by a write-off of a resolved market, or sent in after an earlier write-off, do the same.
 - **Every perps action is two transactions.** A request, then a keeper's fill a few seconds later. A request can be turned down or expire after 45 seconds, and then has to be refunded by a keeper or withdrawn with `cancel_request`. No other open or close, and no stake, can be made while it waits. An open and a close need Jupiter's price to be at most 10 seconds old.
-- **Smaller ones.** Positions close whole; there is no partial close, no collateral top-up and no stop order. Six positions and four markets at most. One vault per owner key, and no instruction to close it, so the rent of the vault and its token account stays there and the token chosen at `open_vault` is the token for good. The token must have six decimals but need not be USDC. Jupiter keeps a position account after a full close, so that rent does not come back either. The 20 bps the leverage check sets aside for the way into a position is an allowance, not a reading: the swap into SOL cost 11.6 bps of collateral in the cases tested, and if it ever cost more than 20, Jupiter would record a position opened at the cap slightly above it. `pause` takes any time, however far off, and cannot be undone. A sale or claim that somehow took money out of the vault would be counted as returning zero, not refused. The SDK and the site trade the SOL market only.
+- **Smaller ones.** Positions close whole; there is no partial close, no collateral top-up and no stop order. Six positions and four markets at most. One vault per owner key, and no instruction to close it, so the rent of the vault and its token account stays there and the token chosen at `open_vault` is the token for good. The token must have six decimals but need not be USDC. Jupiter keeps a position account after a full close, so that rent does not come back either. The 20 bps the leverage check sets aside for the way into a position is an allowance, not a reading: the swap into SOL cost 11.6 bps of collateral in the cases tested, and if it ever cost more than 20, Jupiter would record a position opened at the cap slightly above it. `pause` takes any time, however far off, and cannot be undone. A sale or claim that somehow took money out of the vault would be counted as returning zero, not refused. The SDK and the site trade the SOL market only. On Phoenix: four positions at most; no resting order and no stop; the trader account and the authority's account for Phoenix's token are never closed, so about 0.0135 SOL of rent stays there; Phoenix's token sent to that account by anyone stays there; the site and the local chain do not have the Phoenix leg, only the program, its tests and the SDK builders do.
 
 ## Review
 
@@ -204,7 +293,7 @@ The SDK, the keeper and the site were not reviewed.
 
 ## Verify it yourself
 
-Linux or WSL. The scripts are bash and use `python3`, `od`, `truncate`, `sha256sum` and GNU `date`.
+Linux or WSL. The scripts are bash and use `python3`, `curl`, `od`, `truncate`, `sha256sum` and GNU `date`.
 
 Pinned by the repo: Rust 1.89.0 (`rust-toolchain.toml`), `anchor-lang` and `anchor-spl` 1.2.2, LiteSVM 0.15.0, `Cargo.lock`, `pnpm-lock.yaml`, Node 20 or newer (20.19 for the site). Not pinned: the Solana and Anchor command line tools. It was built with Solana CLI 3.1.10, Anchor CLI 1.2.2 and pnpm 10.
 
@@ -220,15 +309,19 @@ Installs the three workspaces (`sdk`, `keeper`, `app`). About 15 seconds with a 
 pnpm fixtures
 ```
 
-Dumps the Jupiter Perps, pm-AMM and token metadata programs from mainnet into `programs/brake/tests/fixtures/`. Reads only, from `https://api.mainnet-beta.solana.com` unless `RPC` is set. It prints a SHA-256 for each binary. The binaries this was built against:
+Dumps the Jupiter Perps, pm-AMM, token metadata, Phoenix perps and Ember programs from mainnet into `programs/brake/tests/fixtures/`. Reads only, from `https://api.mainnet-beta.solana.com` unless `RPC` is set. It prints a SHA-256 for each binary. The binaries this was built against:
 
 | File | Bytes | SHA-256 |
 |---|---|---|
 | `jupiter/perps.so` | 2,586,336 | `3f3e98031af3e52cd970b7095d9d705c35029f676e4976bca996ca403bc55bd1` |
 | `predict/pm_amm.so` | 1,513,032 | `cd12a8a7ec8a5b4e4654a17464b730086a31c864d5901ae5be43d63bb0b3a457` |
 | `predict/token_metadata.so` | 707,448 | `99ee61a5159e15a359b01298b52c9f9f912eb19e47bdfe83987c16de52a4b1ff` |
+| `phoenix/eternal.so` | 3,398,920 | `1e4e46af555c83e51cf97a61ce7f62a055e9cf01e6a9f9b023811913d2e0cc31` |
+| `phoenix/ember.so` | 66,624 | `1bafaf00502564a5dd86325e4cfaece61847d2aaea03d58241bcc0dae4f333f6` |
 
 If yours differ, the program has been upgraded since, and that is exactly the dependence described above. The binaries are not committed. The nine Jupiter account files and `manifest.txt` are, and the recorded results are against that snapshot, so the command leaves it alone. `ACCOUNTS=1 pnpm fixtures` fetches the accounts as they stand today instead; `git checkout programs/brake/tests/fixtures/jupiter` puts the snapshot back.
+
+Two Phoenix files are committed too and kept unless asked for. `phoenix/localnet.json` is the setup file from Phoenix's public client repository (`Ellipsis-Labs/rise-public`, MIT, at the commit the script names), which the tests replay to build their exchange; the script checks its SHA-256, and `SETUP=1` fetches it again. `phoenix/global_config.bin` is mainnet's Phoenix global config, read for its SOL collateral settings in one test.
 
 ```sh
 pnpm build:program
@@ -240,13 +333,13 @@ Runs `anchor build --ignore-keys` and copies the IDL into the SDK. The tests loa
 pnpm test
 ```
 
-Runs `cargo test`. Expect `28 passed`, `35 passed`, `31 passed` and `18 passed` for `accounting`, `jupiter`, `predict` and `review`. Once compiled, the four took about 15, 38, 33 and 21 seconds in the last recorded run.
+Runs `cargo test --no-fail-fast`, so that every file runs whatever fails. Expect `35 passed`, `31 passed`, `31 passed` and `18 passed` for `jupiter`, `phoenix`, `predict` and `review`; `39 passed; 1 failed` for `accounting`; and `0 passed; 2 failed` for `unmet`. The three failures are the ones described under [Proven](#proven), and the command exits with an error because of them. Once compiled, the six took about 14, 20, 24, 21, 23 and under one second in the last recorded run.
 
 ```sh
 pnpm test:replay
 ```
 
-Prints 17 lines beginning `ok` and then `17 checks passed`. About 6 seconds.
+Prints 83 lines beginning `ok` and then `83 checks passed`.
 
 ```sh
 pnpm validator
@@ -292,6 +385,8 @@ What it cannot know:
 
 One number in the replay is a property of the rules and not of these assumptions: on a complete history, the replayed books never go above the limit. That held for all 423 at $50, $200 and $1,000.
 
+The replay also takes a Phoenix history. `replayPhoenix` in the same engine is fed by `sdk/src/replay-fetch.ts`, which reads Phoenix's public endpoint, `https://perp-api.phoenix.trade`, from the visitor's browser: fills, collateral moved in and out, funding and the trader state. There it keeps the books of the Phoenix leg. Cash inside the account is the money at risk. Winnings left inside cushion the positions already open and never back a new one. A close the venue made writes the book off and locks. A fifth position is refused. With no limit set, the replay comes to the real result to the cent. It declines a history it cannot carry and says why: an address no key holds, a market maker, more fills than were fetched, or too much made or lost on collateral the public record does not show.
+
 ## Two measured facts
 
 The site quotes two figures. Both come from 490 wallet histories pulled from the same public endpoint, over 180 days.
@@ -306,10 +401,12 @@ What the sample is: wallets found through their trades, so weighted towards freq
 ```
 programs/brake/src/     the program (Anchor)
   state.rs              the books, the rules and reconcile
-  instructions/         vault, rules, perp and bet handlers
-  jupiter.rs, pmamm.rs  hand-written calls and account readers for the two venues
-programs/brake/tests/   jupiter.rs, predict.rs and review.rs (LiteSVM against the binaries),
-                        accounting.rs (random walks), common/ (harness), fixtures/
+  instructions/         vault, rules, perp, bet and phoenix handlers
+  jupiter.rs, pmamm.rs, phoenix.rs
+                        hand-written calls and account readers for the three venues
+programs/brake/tests/   jupiter.rs, phoenix.rs, predict.rs and review.rs (LiteSVM against the binaries),
+                        accounting.rs (random walks), unmet.rs (what does not hold),
+                        common/ (harness), fixtures/
 sdk/                    TypeScript client: instruction builders, account decoders,
                         the replay engine and its checks
 keeper/                 the local stand-in keeper, its control endpoint and CLI, the e2e script
@@ -322,7 +419,7 @@ app/                    the site: landing, account, replay (Vite, React)
 
 `7rEY6Lo5qDEVtcDjCErAMNgRSTBzVSy5j3Bs9Hc7Dz1A`, declared in `programs/brake/src/lib.rs`. Not deployed on mainnet or devnet. The local validator loads the build at this address.
 
-It calls Jupiter Perps at `PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu` and the pm-AMM at `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`.
+It calls Jupiter Perps at `PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu`, the pm-AMM at `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`, Phoenix perps at `EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih` and Phoenix's token wrapper, Ember, at `EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy`.
 
 ## Licence
 
