@@ -1,17 +1,17 @@
 {
   "repository": "https://github.com/Spagero763/brake",
   "program": {
-    "command": "cargo test --no-fail-fast -j 4 -- --nocapture",
-    "at": "2026-12-01T17:50:21.353Z",
-    "commit": "c83ae26",
+    "command": "cargo test --no-fail-fast -j 2 -- --nocapture",
+    "at": "2026-12-01T18:02:40.094Z",
+    "commit": "b1a993a",
     "commitAssumed": true,
     "uncommitted": false,
     "build": "6d760e3fd816e458d87d4f7e2720e1fbcdc04709acb2d15b50fc1c45c04d8033"
   },
   "engine": {
     "command": "pnpm test:replay",
-    "at": "2026-12-01T17:52:58.967Z",
-    "commit": "c83ae26",
+    "at": "2026-12-01T18:03:27.888Z",
+    "commit": "b1a993a",
     "commitAssumed": false,
     "uncommitted": false,
     "build": null
@@ -20,12 +20,10 @@
     {
       "file": "programs/brake/tests/accounting.rs",
       "kind": "program",
-      "passed": 39,
-      "failed": 1,
+      "passed": 41,
+      "failed": 0,
       "ignored": 0,
-      "failures": [
-        "phoenix_never_loses_more_than_the_limit_with_strangers_at_every_step"
-      ]
+      "failures": []
     },
     {
       "file": "programs/brake/tests/jupiter.rs",
@@ -62,13 +60,10 @@
     {
       "file": "programs/brake/tests/unmet.rs",
       "kind": "program",
-      "passed": 0,
-      "failed": 2,
+      "passed": 2,
+      "failed": 0,
       "ignored": 0,
-      "failures": [
-        "a_funding_loss_made_good_before_the_next_call_is_booked",
-        "it_does_not_carry_the_account_past_the_weekly_limit"
-      ]
+      "failures": []
     },
     {
       "file": "sdk/src/replay.test.ts",
@@ -80,8 +75,8 @@
     }
   ],
   "walks": {
-    "walks": 18000,
-    "steps": 8000000
+    "walks": 22000,
+    "steps": 10000000
   },
   "binaries": [
     {
