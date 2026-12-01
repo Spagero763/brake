@@ -44,8 +44,8 @@ export class Braked {
   private readonly give = new Spring(0, 900)
   private heading = 0
 
-  constructor(value: number) {
-    this.travel = new Spring(value, 520)
+  constructor(value: number, tempo = 1) {
+    this.travel = new Spring(value, 520 * tempo)
   }
 
   get target(): number {

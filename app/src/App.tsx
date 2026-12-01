@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { Account } from './pages/Account'
 import { Landing } from './pages/Landing'
+import { NotFound } from './pages/NotFound'
 import { Shell } from './ui/Shell'
 
 // the replay is only needed once someone asks for it
@@ -28,6 +29,7 @@ export function App() {
             </Suspense>
           }
         />
+        <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
   )

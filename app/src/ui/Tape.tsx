@@ -14,11 +14,11 @@ export function Tape({ left, children }: { left: number; children?: ReactNode })
       <div className="relative h-5">
         <div
           className="absolute inset-0"
-          style={{ backgroundImage: `repeating-linear-gradient(90deg, var(--color-line-2) 0 1px, transparent 1px calc(100% / ${HOURS}))` }}
+          style={{ backgroundImage: `repeating-linear-gradient(90deg, var(--color-rule-2) 0 1px, transparent 1px calc(100% / ${HOURS}))` }}
         />
-        <div className="absolute inset-y-0 left-0 w-px bg-bone" />
-        <div className="braked absolute left-0 top-1.5 h-2 bg-bone" style={{ width: `${share * 100}%`, transition: 'width 300ms var(--ease-brake)' }} />
-        <div className="braked absolute -top-7 bottom-0 w-0 border-l border-bone" style={{ left: `${share * 100}%`, transition: 'left 300ms var(--ease-brake)' }}>
+        <div className="absolute inset-y-0 left-0 w-px bg-ink" />
+        <div className="braked absolute left-0 top-1.5 h-2 bg-ink" style={{ width: `${share * 100}%`, transition: 'width 300ms var(--ease-brake)' }} />
+        <div className="braked absolute -top-7 bottom-0 w-0 border-l border-ink" style={{ left: `${share * 100}%`, transition: 'left 300ms var(--ease-brake)' }}>
           {/* the figure sits on whichever side of the end has room for it */}
           <div className={`absolute top-0 whitespace-nowrap ${share > 0.6 ? 'right-0 pr-2' : 'left-0 pl-2'}`}>{children}</div>
         </div>

@@ -49,7 +49,11 @@ function pageHeads(): Plugin {
     generateBundle(_, bundle) {
       const index = bundle['index.html']
       if (index?.type !== 'asset') return
-      const html = String(index.source)
+      // the faces the first screen is set in are asked for with the page, so the headline does not shift when they land
+      const faces = Object.keys(bundle).filter((name) => /(sofia-sans|sofia-sans-condensed|martian-mono)-latin-(wght|wdth)-normal[^/]*\.woff2$/.test(name))
+      const preload = faces.map((name) => `<link rel="preload" href="/${name}" as="font" type="font/woff2" crossorigin />`).join('\n    ')
+      const html = String(index.source).replace('<link rel="icon"', `${preload}\n    <link rel="icon"`)
+      index.source = html
       if (!html.includes(home)) this.error('index.html lost its head before the page copies were made')
       for (const page of PAGES.slice(1)) {
         this.emitFile({ type: 'asset', fileName: `${page.path.slice(1)}.html`, source: html.replace(home, head(page)) })

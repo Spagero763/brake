@@ -8,8 +8,8 @@ export interface PageMeta {
 export const PAGES: PageMeta[] = [
   {
     path: '/',
-    title: 'Brake: a trading account that cannot lose more than its limit',
-    description: 'A trading account that cannot lose more than the limit you set. The rule is enforced by the program that holds the money.',
+    title: 'Brake: an account that cannot lose more than its weekly limit',
+    description: 'An account on Phoenix that cannot lose more than the weekly limit you set. Set it for yourself, or fund it for someone else. The rule is enforced by the program that holds the money.',
   },
   {
     path: '/account',
@@ -19,7 +19,7 @@ export const PAGES: PageMeta[] = [
   {
     path: '/replay',
     title: 'Replay a wallet under a limit | Brake',
-    description: "Paste any Solana wallet. Its real Jupiter Perps history is run through a weekly loss limit and a 24 hour lock: what would have been refused, and what that would have changed.",
+    description: "Paste any Solana wallet. Its real perps history on Phoenix or Jupiter is run through a weekly loss limit and a 24 hour lock: what would have been refused, and what that would have changed.",
   },
 ]
 

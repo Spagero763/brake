@@ -1,18 +1,25 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ground: #0d0e0f;
-  --color-ground-2: #141617;
-  --color-bone: #e8e3d6;
-  --color-bone-2: #a9a59a;
-  --color-bone-3: #85827a;
-  --color-line: rgba(232, 227, 214, 0.14);
-  --color-line-2: rgba(232, 227, 214, 0.3);
-  --color-signal: #ff4a1c;
-  --color-risk: #8db3c7;
+  --color-ground: #e3e1db;
+  --color-plate: #f4f2ed;
+  --color-well: #d5d2ca;
+  --color-rule: #c1bdb4;
+  --color-rule-2: #96928a;
+  --color-ink: #17181a;
+  --color-ink-2: #4b4e51;
+  --color-ink-3: #5e6062;
+  --color-signal: #e5190b;
+  --color-signal-ink: #b8130a;
+  --color-signal-wash: #f9dcd8;
+  --color-wait: #f0a500;
+  --color-wait-ink: #7a5200;
+  --color-wait-wash: #f8e8c2;
+  --color-risk: #2d6587;
+  --color-risk-wash: #d5e2ea;
 
-  --font-display: "Funnel Display Variable", "Arial Narrow", sans-serif;
-  --font-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
+  --font-display: "Sofia Sans Condensed Variable", "Arial Narrow", sans-serif;
+  --font-sans: "Sofia Sans Variable", system-ui, sans-serif;
   --font-mono: "Martian Mono Variable", ui-monospace, monospace;
 
   --ease-brake: cubic-bezier(0.08, 0.92, 0.12, 1);
@@ -21,34 +28,37 @@
 }
 
 :root {
-  --gutter: clamp(1rem, 4vw, 3.5rem);
+  --gutter: clamp(1.25rem, 3.4vw, 3rem);
+  --header: 4rem;
+  color-scheme: light;
 }
 
 html {
   background: var(--color-ground);
-  color: var(--color-bone);
+  color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  scroll-padding-top: calc(var(--header) + 1rem);
 }
 
 body {
   margin: 0;
   min-height: 100dvh;
   font-family: var(--font-sans);
-  font-size: 1rem;
+  font-size: 1.0625rem;
   line-height: 1.5;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 ::selection {
-  background: var(--color-bone);
+  background: var(--color-ink);
   color: var(--color-ground);
 }
 
 /* in the base layer so a field can replace the ring with its own hairline */
 @layer base {
   :focus-visible {
-    outline: 2px solid var(--color-bone);
+    outline: 2px solid var(--color-ink);
     outline-offset: 3px;
   }
 }
@@ -62,9 +72,28 @@ input::-webkit-inner-spin-button {
 @layer components {
   .page {
     width: 100%;
-    max-width: 100rem;
+    max-width: 90rem;
     margin-inline: auto;
     padding-inline: var(--gutter);
+  }
+
+  /* the hero is split by the limit line: what fits on the left, what is refused past it */
+  .hero {
+    --beyond: var(--gutter);
+  }
+
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--beyond);
+    max-width: 90rem;
+    margin-inline: auto;
+    padding-left: var(--gutter);
+  }
+
+  @media (min-width: 64rem) {
+    .hero {
+      --beyond: clamp(15rem, 23vw, 19.5rem);
+    }
   }
 
   .cols {
@@ -76,8 +105,8 @@ input::-webkit-inner-spin-button {
   .display {
     font-family: var(--font-display);
     font-weight: 700;
-    letter-spacing: -0.045em;
-    line-height: 0.9;
+    letter-spacing: -0.015em;
+    line-height: 0.94;
     text-wrap: balance;
   }
 
@@ -85,30 +114,26 @@ input::-webkit-inner-spin-button {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     font-stretch: 75%;
-    letter-spacing: -0.02em;
   }
 
+  /* what an instrument calls one of its readouts: a short phrase in the text face */
   .label {
-    font-family: var(--font-mono);
-    font-stretch: 87.5%;
-    font-size: 0.6875rem;
+    font-size: 0.8125rem;
     line-height: 1.2;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: var(--color-bone-2);
+    color: var(--color-ink-2);
   }
 
   /* a panel or section of the desk, named in the display face */
   .head {
     font-family: var(--font-display);
     font-weight: 700;
-    font-size: 1.375rem;
-    line-height: 1.1;
-    letter-spacing: -0.03em;
+    font-size: 1.5rem;
+    line-height: 1.05;
+    letter-spacing: -0.01em;
   }
 
   .rule {
-    border-top: 1px solid var(--color-line);
+    border-top: 1px solid var(--color-rule);
   }
 
   .roll {
@@ -135,11 +160,24 @@ input::-webkit-inner-spin-button {
 
   .strip-scroll {
     scrollbar-width: thin;
-    scrollbar-color: var(--color-line-2) transparent;
+    scrollbar-color: var(--color-rule-2) transparent;
   }
 
   .hatch-risk {
     background-image: repeating-linear-gradient(135deg, var(--color-risk) 0 1.5px, transparent 1.5px 6px);
+  }
+
+  /* past the limit: the hatching a road uses for where you may not drive */
+  .hatch-out {
+    background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--color-ink) 9%, transparent) 0 1px, transparent 1px 9px);
+  }
+
+  .hatch-refused {
+    background-image: repeating-linear-gradient(135deg, var(--color-signal) 0 1.5px, transparent 1.5px 6px);
+  }
+
+  .hatch-wait {
+    background-image: repeating-linear-gradient(135deg, var(--color-wait) 0 3px, transparent 3px 8px);
   }
 }
 

@@ -1,10 +1,10 @@
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import type { CSSProperties, ReactNode } from 'react'
 import { usdNumber } from '@/lib/format'
 import { BRAKE } from '@/lib/motion'
 import { plain } from '@/lib/reasons'
-import { EDGE, draw, type Layout } from './gauge/draw'
-import { GaugeMotion, type Reading } from './gauge/motion'
+import { EDGE } from './gauge/draw'
+import { useGaugeCanvas, type GaugeSize } from './gauge/useGaugeCanvas'
 import { Roll } from './Roll'
 
 export interface GaugeRefusal {
@@ -28,7 +28,7 @@ export interface GaugeProps {
   refusal?: GaugeRefusal | null
   /** Holds the track to a fixed value so the limit line can be seen to move along it. */
   scale?: number
-  size?: 'hero' | 'full' | 'mini'
+  size?: GaugeSize
   legend?: boolean
   /** Sits under the track at its start, opposite the refusal. */
   note?: ReactNode
@@ -36,92 +36,13 @@ export interface GaugeProps {
   reserve?: boolean
 }
 
-const TRACK = {
-  hero: (width: number) => Math.max(48, Math.min(112, width * 0.075)),
-  full: (width: number) => Math.max(40, Math.min(64, width * 0.05)),
-  mini: () => 30,
-}
-
-const REACH = { hero: 14, full: 12, mini: 10 }
-
 /** Room kept under the track so a refusal arriving does not move the page. */
 const BELOW = { hero: 'min-h-[11rem] sm:min-h-[7rem]', full: 'min-h-[8.5rem] sm:min-h-[7rem]', mini: '' }
 
-const STEPS = 2
-
-function useGaugeCanvas(reading: Reading, size: keyof typeof TRACK) {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const engine = useRef<GaugeMotion | null>(null)
-  const layout = useRef<Layout>({ width: 0, top: REACH[size], track: TRACK[size](0), reach: REACH[size] })
-  const frame = useRef(0)
-  const still = useReducedMotion()
-
-  const paint = () => {
-    const ctx = canvas.current?.getContext('2d')
-    if (!ctx || !engine.current || layout.current.width === 0) return
-    const ratio = window.devicePixelRatio || 1
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-    draw(ctx, layout.current, engine.current.frame())
-  }
-
-  const run = () => {
-    cancelAnimationFrame(frame.current)
-    let last = performance.now()
-    const tick = (time: number) => {
-      const dt = Math.min(0.032, (time - last) / 1_000) / STEPS
-      last = time
-      let active = false
-      for (let i = 0; i < STEPS; i++) active = engine.current!.step(dt) || active
-      paint()
-      if (active) frame.current = requestAnimationFrame(tick)
-    }
-    frame.current = requestAnimationFrame(tick)
-  }
-
-  useLayoutEffect(() => {
-    const node = canvas.current
-    if (!node) return
-    const fit = () => {
-      const width = node.clientWidth
-      const track = TRACK[size](width)
-      const reach = REACH[size]
-      const height = track + reach * 2
-      const ratio = window.devicePixelRatio || 1
-      layout.current = { width, top: reach, track, reach }
-      node.style.height = `${height}px`
-      node.width = Math.round(width * ratio)
-      node.height = Math.round(height * ratio)
-      paint()
-    }
-    const observer = new ResizeObserver(fit)
-    observer.observe(node)
-    return () => observer.disconnect()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [size])
-
-  const { limit, lost, risk, ghost, queued, refused, floor } = reading
-  useEffect(() => {
-    const next = { limit, lost, risk, ghost, queued, refused, floor }
-    if (!engine.current) {
-      engine.current = new GaugeMotion(next)
-      paint()
-    } else {
-      engine.current.set(next, Boolean(still))
-      if (still) paint()
-      else run()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [limit, lost, risk, ghost, queued, refused, floor, still])
-
-  useEffect(() => () => cancelAnimationFrame(frame.current), [])
-
-  return canvas
-}
-
 const SWATCH = {
-  lost: 'bg-bone',
+  lost: 'bg-ink',
   risk: 'hatch-risk outline outline-1 -outline-offset-1 outline-risk',
-  room: 'outline outline-1 -outline-offset-1 outline-line-2',
+  room: 'outline outline-1 -outline-offset-1 outline-rule-2',
   limit: '!w-0.5 bg-signal',
 }
 
@@ -167,7 +88,7 @@ export function Gauge({ limit, lost, risk, ghost = 0, queued = null, refusal = n
             {waiting && <Key kind="limit" label="Limit" value={limit} />}
           </dl>
           {/* the corner names whatever stands at the end of the track */}
-          <div className={`flex flex-col items-end gap-1.5 ${waiting ? 'text-bone-2' : 'text-signal'}`}>
+          <div className={`flex flex-col items-end gap-1.5 ${waiting ? 'text-ink-2' : 'text-signal'}`}>
             <span className={`label whitespace-nowrap ${waiting ? '' : '!text-signal'}`}>{waiting ? 'Queued limit' : 'Limit, 7 days'}</span>
             <span className="num text-[clamp(1rem,1.5vw,1.375rem)] leading-none">
               <Roll value={usdNumber(waiting ? queued : limit)} />
@@ -189,12 +110,12 @@ export function Gauge({ limit, lost, risk, ghost = 0, queued = null, refusal = n
               exit={{ opacity: 0, transition: { duration: 0.12 } }}
               transition={{ duration: 0.44, times: [0, 0.5, 1], ease: [BRAKE, 'easeOut'], delay: 0.1 }}
             >
-              <p className="label !text-signal">
+              <p className="label !text-signal-ink">
                 {refusal.verdict ?? 'Refused'}: {plain(refusal.name) ?? refusal.name}
               </p>
-              <p className="mt-1.5 text-balance text-[0.9375rem] leading-snug text-bone first-letter:uppercase">{refusal.message}.</p>
-              {refusal.detail && <p className="num mt-1.5 text-xs text-bone-2">{refusal.detail}</p>}
-              <p className="num mt-1.5 text-[0.6875rem] text-bone-3">
+              <p className="mt-1.5 text-balance text-[0.9375rem] leading-snug text-ink first-letter:uppercase">{refusal.message}.</p>
+              {refusal.detail && <p className="num mt-1.5 text-xs text-ink-2">{refusal.detail}</p>}
+              <p className="num mt-1.5 text-[0.6875rem] text-ink-3">
                 Brake / {refusal.name} {refusal.code}
               </p>
             </motion.div>

@@ -15,7 +15,7 @@ interface SegmentedProps<T extends string> {
 /** A choice between a few named things, shown as one ruled strip. */
 export function Segmented<T extends string>({ label, value, options, onChange, wide = false }: SegmentedProps<T>) {
   return (
-    <div role="radiogroup" aria-label={label} className={`inline-flex border border-line-2 ${wide ? 'w-full' : ''}`}>
+    <div role="radiogroup" aria-label={label} className={`inline-flex border border-rule-2 ${wide ? 'w-full' : ''}`}>
       {options.map((option) => {
         const chosen = option.value === value
         return (
@@ -25,7 +25,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, w
             role="radio"
             aria-checked={chosen}
             onClick={() => onChange(option.value)}
-            className={`h-11 px-4 text-sm font-medium transition-colors duration-100 ${wide ? 'flex-1' : ''} ${chosen ? 'bg-bone text-ground' : 'text-bone-2 hover:text-bone'}`}
+            className={`h-11 px-4 text-sm font-medium transition-colors duration-100 ${wide ? 'flex-1' : ''} ${chosen ? 'bg-ink text-ground' : 'text-ink-2 hover:text-ink'}`}
           >
             {option.label}
           </button>

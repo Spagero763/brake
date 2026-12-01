@@ -1,5 +1,5 @@
-import '@fontsource-variable/funnel-display/index.css'
-import '@fontsource-variable/hanken-grotesk/index.css'
+import '@fontsource-variable/sofia-sans-condensed/index.css'
+import '@fontsource-variable/sofia-sans/index.css'
 import '@fontsource-variable/martian-mono/wdth.css'
 import './index.css'
 import { MotionConfig } from 'motion/react'

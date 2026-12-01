@@ -68,3 +68,22 @@ const UTC_MINUTE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'sh
 export const utcDay = (unix: number): string => UTC_DAY.format(unix * 1_000)
 
 export const utcMinute = (unix: number): string => UTC_MINUTE.format(unix * 1_000).replace(',', '')
+
+const UTC_WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+const UTC_CLOCK = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })
+
+/** Wed 22 Oct */
+export const utcWeekday = (unix: number): string => UTC_WEEKDAY.format(unix * 1_000).replace(',', '')
+
+/** 19:05 */
+export const utcClock = (unix: number): string => UTC_CLOCK.format(unix * 1_000)
+
+/** 22 to 28 Oct 2025, or both dates in full when they do not share a month. */
+export function utcSpan(from: number, to: number): string {
+  const [day, ...rest] = utcDay(from).split(' ')
+  const end = utcDay(to)
+  return end.endsWith(rest.join(' ')) ? `${day} to ${end}` : `${utcDay(from)} to ${end}`
+}
+
+/** 1 Dec, for a date whose year goes without saying. */
+export const utcDayMonth = (unix: number): string => utcDay(unix).split(' ').slice(0, 2).join(' ')

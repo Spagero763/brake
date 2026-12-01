@@ -11,9 +11,9 @@ export function Ring({ left, children, className = '' }: { left: number; childre
     <div className={`relative aspect-square ${className}`}>
       <svg viewBox="0 0 100 100" className="size-full -rotate-90" aria-hidden>
         {HOURS.map((hour) => (
-          <line key={hour} x1="48.5" x2={hour % 6 === 0 ? '50' : '49.5'} y1="0" y2="0" stroke="var(--color-line-2)" strokeWidth="0.5" transform={`translate(50 50) rotate(${hour * 15})`} />
+          <line key={hour} x1="48.5" x2={hour % 6 === 0 ? '50' : '49.5'} y1="0" y2="0" stroke="var(--color-rule-2)" strokeWidth="0.5" transform={`translate(50 50) rotate(${hour * 15})`} />
         ))}
-        <circle cx="50" cy="50" r={RADIUS} fill="none" stroke="var(--color-line)" strokeWidth="5" />
+        <circle cx="50" cy="50" r={RADIUS} fill="none" stroke="var(--color-rule)" strokeWidth="5" />
         <circle
           cx="50"
           cy="50"

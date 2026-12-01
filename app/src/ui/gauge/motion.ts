@@ -12,6 +12,10 @@ export interface Reading {
   refused: boolean
   /** Least value the whole track stands for. It never stands for less than the limit. */
   floor: number
+  /** New risk is barred for now, whatever room there is. */
+  locked?: boolean
+  /** Counts blows to the limit line from outside the gauge. Each new value knocks it once. */
+  knock?: number
 }
 
 export interface Frame {
@@ -32,6 +36,8 @@ export interface Frame {
   /** How far the limit line is knocked off its place, in pixels. */
   jolt: number
   queued: number | null
+  /** How far the bars of a lock have swept from the limit line across the room, 0 to 1. */
+  lock: number
 }
 
 /** Share of the track the ghost is held off the line once it has been pushed back. */
@@ -55,15 +61,18 @@ export class GaugeMotion {
   private readonly heat = new Spring(0, 380)
   private readonly squeeze = new Spring(0, 240, 0.5)
   private readonly jolt = new Spring(0, 620, 0.42)
+  private readonly lock: Spring
   private asked = 0
   private caught = false
 
-  constructor(reading: Reading) {
+  /** `tempo` under 1 slows the lengths down, for a gauge that is watched and not worked. */
+  constructor(reading: Reading, tempo = 1) {
     this.reading = reading
     this.scale = new Spring(scaleOf(reading), 300)
-    this.limit = new Braked(reading.limit)
-    this.lost = new Braked(reading.lost)
-    this.risk = new Braked(reading.risk)
+    this.limit = new Braked(reading.limit, tempo)
+    this.lost = new Braked(reading.lost, tempo)
+    this.risk = new Braked(reading.risk, tempo)
+    this.lock = new Spring(0, 300 * tempo)
     this.head = new Spring(reading.lost + reading.risk, 640, 0.85)
     this.set(reading, true)
   }
@@ -83,6 +92,10 @@ export class GaugeMotion {
 
   set(reading: Reading, immediate: boolean) {
     const appearing = this.reading.ghost === 0 && reading.ghost > 0
+    if (!immediate && reading.knock !== this.reading.knock) {
+      this.jolt.velocity = 240
+      this.squeeze.velocity = 12
+    }
     this.reading = reading
     const unit = scaleOf(reading)
     this.scale.target = unit
@@ -98,6 +111,7 @@ export class GaugeMotion {
     this.presence.target = reading.ghost > 0 ? 1 : 0
     this.heat.target = reading.ghost > 0 && reading.refused ? 1 : 0
     this.squeeze.target = this.pressure
+    this.lock.target = reading.locked ? 1 : 0
 
     if (!immediate) return
     this.caught = clamped && reading.ghost > 0
@@ -110,6 +124,7 @@ export class GaugeMotion {
     this.heat.snap(this.heat.target)
     this.squeeze.snap(this.pressure)
     this.jolt.snap(0)
+    this.lock.snap(this.lock.target)
   }
 
   /** The moment the leading edge meets the line: it stops there and the line takes the blow. */
@@ -137,6 +152,7 @@ export class GaugeMotion {
     active = this.heat.step(dt) || active
     active = this.squeeze.step(dt) || active
     active = this.jolt.step(dt, 100) || active
+    active = this.lock.step(dt) || active
     return active
   }
 
@@ -155,6 +171,7 @@ export class GaugeMotion {
       squeeze: Math.max(0, Math.min(1.2, this.squeeze.value)),
       jolt: this.jolt.value,
       queued: this.reading.queued,
+      lock: Math.max(0, Math.min(1, this.lock.value)),
     }
   }
 }

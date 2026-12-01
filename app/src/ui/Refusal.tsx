@@ -20,10 +20,10 @@ export function Refusal({ verdict, by, name, code, message, children }: RefusalP
   const words = plain(name)
   return (
     <motion.div className="origin-left border-l-2 border-signal pl-4" role="status" {...arrive(-16)}>
-      <p className="label !text-signal">{words ? `${verdict}: ${words}` : verdict}</p>
+      <p className="label !text-signal-ink">{words ? `${verdict}: ${words}` : verdict}</p>
       <p className="mt-1.5 text-[0.9375rem] leading-snug first-letter:uppercase">{message}.</p>
-      {children && <p className="mt-1.5 text-sm text-bone-2">{children}</p>}
-      <p className="num mt-1.5 text-[0.6875rem] text-bone-3">
+      {children && <p className="mt-1.5 text-sm text-ink-2">{children}</p>}
+      <p className="num mt-1.5 text-[0.6875rem] text-ink-3">
         {by} / {name} {code ?? ''}
       </p>
     </motion.div>
@@ -35,7 +35,7 @@ export function Fault({ message }: { message: string | null }) {
   return (
     <AnimatePresence>
       {message && (
-        <motion.p className="origin-left border-l border-line-2 pl-4 text-sm text-bone-2" role="alert" {...arrive(-16)}>
+        <motion.p className="origin-left border-l border-rule-2 pl-4 text-sm text-ink-2" role="alert" {...arrive(-16)}>
           {message}
         </motion.p>
       )}
