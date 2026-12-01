@@ -2,11 +2,11 @@ import { getAssociatedTokenAddressSync } from '@solana/spl-token'
 import { PublicKey, type Connection } from '@solana/web3.js'
 import { Buffer } from 'buffer'
 import { Reader } from './bytes'
-import { DAY, MAX_BETS, MAX_PERPS, PROGRAM_ID, USDC_MINT, WINDOW } from './constants'
+import { DAY, MAX_BETS, MAX_PERPS, MAX_PHOENIX, PROGRAM_ID, USDC_MINT, WINDOW } from './constants'
 import idl from './idl/brake.json'
 
 const VAULT_DISCRIMINATOR = Buffer.from(idl.accounts.find((a) => a.name === 'Vault')!.discriminator)
-const VAULT_SIZE = 796
+const VAULT_SIZE = 1039
 
 export interface Rules {
   /** Most the vault may lose in any seven days, in token base units. */
@@ -46,6 +46,45 @@ export interface Bet {
   no: bigint
 }
 
+export interface PhoenixPosition {
+  /** Phoenix's number for the market. */
+  asset: bigint
+  /** Base lots, negative for a short. */
+  base: bigint
+  /** What the position cost to enter, signed against `base`. */
+  quote: bigint
+  /** Funding Phoenix has settled on the position since it was opened. */
+  funding: bigint
+}
+
+export interface Phoenix {
+  /** The vault's trader account at Phoenix. The default key until one is registered. */
+  trader: PublicKey
+  /** Where the authority holds the token Phoenix takes as collateral, on its way in and out. */
+  token: PublicKey
+  /** Moved in and not yet returned or written off. Counted in `atRisk`. */
+  reserved: bigint
+  /** What the program can account for of the collateral in the trader account. */
+  book: bigint
+  /** Left in the account when it was last written off. Counted in `atRisk` until it is out. */
+  held: bigint
+  /** The positions as the program last left them, in order of asset. */
+  positions: PhoenixPosition[]
+  /** The account could not be read the last time the program looked. */
+  blind: boolean
+}
+
+export interface Funded {
+  /** The second key's share of what its trading on Phoenix brings home. 10_000 is all of it. */
+  shareBps: number
+  /** Accrued and not yet paid. The vault's token balance cannot be taken below it. */
+  owed: bigint
+  /** What Phoenix has returned, as counted, less what was sent. */
+  banked: bigint
+  /** The most `banked` has been. */
+  high: bigint
+}
+
 export interface Vault {
   address: PublicKey
   authority: PublicKey
@@ -67,6 +106,8 @@ export interface Vault {
   perps: Perp[]
   /** One entry per slot. A slot is in use when its market is set. */
   bets: Bet[]
+  phoenix: Phoenix
+  funded: Funded
 }
 
 export function vaultAddress(owner: PublicKey): PublicKey {
@@ -117,6 +158,16 @@ export function decodeVault(address: PublicKey, data: Buffer): Vault {
   }
   const perps = Array.from({ length: MAX_PERPS }, () => ({ position: r.key(), cost: r.u64() }))
   const bets = Array.from({ length: MAX_BETS }, () => ({ market: r.key(), cost: r.u64(), yes: r.u64(), no: r.u64() }))
+  const phoenix: Phoenix = {
+    trader: r.key(),
+    token: r.key(),
+    reserved: r.u64(),
+    book: r.u64(),
+    held: r.u64(),
+    positions: Array.from({ length: MAX_PHOENIX }, () => ({ asset: r.u64(), base: r.i64(), quote: r.i64(), funding: r.i64() })),
+    blind: r.bool(),
+  }
+  const funded: Funded = { shareBps: r.u16(), owed: r.u64(), banked: r.i64(), high: r.i64() }
   return {
     address,
     authority: authorityAddress(address),
@@ -136,6 +187,8 @@ export function decodeVault(address: PublicKey, data: Buffer): Vault {
     pending,
     perps,
     bets,
+    phoenix,
+    funded,
   }
 }
 
@@ -171,6 +224,19 @@ export interface VaultView {
   /** Looser rules that are waiting, if any. */
   queued: Rules | null
   queuedSeconds: number | null
+  /** The Phoenix leg by the program's own books, or null while no account is registered. */
+  phoenix: {
+    book: bigint
+    reserved: bigint
+    /** Gains still in Phoenix. They must fit under the limit, or come home, before more is risked there. */
+    winnings: bigint
+    /** Left in an account that was written off. At risk until it is withdrawn. */
+    held: bigint
+    positions: PhoenixPosition[]
+  } | null
+  /** The second key's share of banked Phoenix gains, and what it is owed now. */
+  shareBps: number
+  owed: bigint
 }
 
 /**
@@ -199,5 +265,16 @@ export function viewVault(vault: Vault, now: number): VaultView {
     lockSeconds,
     queued: waiting ? vault.queued : null,
     queuedSeconds: waiting ? vault.queuedAt - now : null,
+    phoenix: vault.phoenix.trader.equals(PublicKey.default)
+      ? null
+      : {
+          book: vault.phoenix.book,
+          reserved: vault.phoenix.reserved,
+          winnings: vault.phoenix.book - vault.phoenix.reserved,
+          held: vault.phoenix.held,
+          positions: vault.phoenix.positions.filter((p) => p.base !== 0n || p.quote !== 0n),
+        },
+    shareBps: vault.funded.shareBps,
+    owed: vault.funded.owed,
   }
 }

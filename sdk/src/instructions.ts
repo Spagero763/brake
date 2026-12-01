@@ -1,10 +1,22 @@
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@solana/spl-token'
 import { PublicKey, SystemProgram, TransactionInstruction, type AccountMeta } from '@solana/web3.js'
 import { Buffer } from 'buffer'
-import { i64, optionU64, u32, u64, u8 } from './bytes'
+import { i64, optionU64, u16, u32, u64, u8 } from './bytes'
 import { JUPITER_ID, MARKET_TREASURY, PERPETUALS, PMAMM_ID, POOL, PROGRAM_ID, USDC, USDC_MINT, type Custody } from './constants'
 import idl from './idl/brake.json'
 import { JUPITER_EVENT_AUTHORITY, SIDE_BYTE, collateralCustody, locatePosition, positionAddress, requestAddress, type Side } from './jupiter'
+import {
+  EMBER_ID,
+  EMBER_STATE,
+  EMBER_VAULT,
+  PHOENIX,
+  PHOENIX_GLOBAL_CONFIG,
+  PHOENIX_ID,
+  PHOENIX_LOG_AUTHORITY,
+  traderAddress,
+  type PhoenixExchange,
+  type PhoenixMarket,
+} from './phoenix'
 import type { Market } from './pmamm'
 import { authorityAddress, openPerps, tokenAddress, vaultAddress, type Rules, type Vault } from './vault'
 
@@ -26,13 +38,21 @@ function rules(value: Rules): Buffer {
   return Buffer.concat([u64(value.weeklyLoss), u32(value.maxLeverageBps)])
 }
 
-/**
- * What every instruction that settles the books must be shown: the position
- * of each slot in use, in slot order, then the request still waiting.
- */
-export function observed(vault: Vault): AccountMeta[] {
+/** Jupiter's accounts: the position of each slot in use, in slot order, then the request still waiting. */
+function watched(vault: Vault): AccountMeta[] {
   const accounts = openPerps(vault).map((perp) => ro(perp.position))
   if (vault.pending.kind !== 'none') accounts.push(ro(vault.pending.request))
+  return accounts
+}
+
+/**
+ * What every instruction that settles the books must be shown: Jupiter's
+ * accounts, then the vault's Phoenix account once it has one. `perp_open` and
+ * `bet_buy` read the Phoenix account; the others ignore it.
+ */
+export function observed(vault: Vault): AccountMeta[] {
+  const accounts = watched(vault)
+  if (!vault.phoenix.trader.equals(PublicKey.default)) accounts.push(ro(vault.phoenix.trader))
   return accounts
 }
 
@@ -97,8 +117,35 @@ export function setRules(vault: Vault, value: Rules): TransactionInstruction {
   return instruction('set_rules', govern(vault), rules(value))
 }
 
+/**
+ * Instant while the second key has no share. With a share in force it is
+ * refused until nothing of the vault's is left in Phoenix and nothing is owed.
+ */
 export function setTrader(vault: Vault, trader: PublicKey): TransactionInstruction {
   return instruction('set_trader', govern(vault), trader.toBuffer())
+}
+
+/**
+ * The second key's share of what its trading on Phoenix brings home, in basis
+ * points. Raising it is instant. Lowering it is refused while the vault has
+ * anything in Phoenix.
+ */
+export function setShare(vault: Vault, shareBps: number): TransactionInstruction {
+  return instruction('set_share', govern(vault), u16(shareBps))
+}
+
+/** Pays the second key everything it is owed, to its own token account unless `destination` names another of its. */
+export function claimShare(vault: Vault, who: PublicKey, destination?: PublicKey): TransactionInstruction {
+  const keys = [
+    signer(who),
+    rw(vault.address),
+    ro(vault.authority),
+    rw(vault.token),
+    ro(vault.mint),
+    rw(destination ?? tokenAddress(vault.trader, vault.mint)),
+    ro(TOKEN_PROGRAM_ID),
+  ]
+  return instruction('claim_share', keys)
 }
 
 /** Locks new risk until `until`. A lock can only be extended. */
@@ -224,6 +271,132 @@ export function cancelRequest(vault: Vault, who: PublicKey): TransactionInstruct
 /** Records what keepers and liquidations did since the vault was last touched. Anyone may send it. */
 export function settle(vault: Vault): TransactionInstruction {
   return instruction('settle', [rw(vault.address), ro(vault.authority), ro(vault.token), ...observed(vault)])
+}
+
+/**
+ * Gives the vault an account at Phoenix that only the program can trade or
+ * withdraw from, and an account for the token Phoenix takes as collateral.
+ * Owner only. The account comes out frozen: activating it takes the signature
+ * of a key Phoenix holds, which the program cannot give.
+ */
+export function phoenixRegister(vault: Vault, exchange: PhoenixExchange = PHOENIX): TransactionInstruction {
+  const keys = [
+    signer(vault.owner, true),
+    rw(vault.address),
+    ro(vault.authority),
+    rw(traderAddress(vault.authority)),
+    ro(exchange.collateralMint),
+    rw(tokenAddress(vault.authority, exchange.collateralMint)),
+    ro(PHOENIX_GLOBAL_CONFIG),
+    ro(PHOENIX_LOG_AUTHORITY),
+    ro(PHOENIX_ID),
+    ro(TOKEN_PROGRAM_ID),
+    ro(ASSOCIATED_TOKEN_PROGRAM_ID),
+    ro(SystemProgram.programId),
+  ]
+  return instruction('phoenix_register', keys)
+}
+
+/** The accounts a deposit and a withdrawal share, in the order the program lists them. */
+function phoenixMove(vault: Vault, who: PublicKey, exchange: PhoenixExchange, between: AccountMeta[]): AccountMeta[] {
+  return [
+    signer(who),
+    rw(vault.address),
+    ro(vault.authority),
+    rw(vault.token),
+    ro(vault.mint),
+    rw(vault.phoenix.token),
+    rw(exchange.collateralMint),
+    rw(vault.phoenix.trader),
+    rw(PHOENIX_GLOBAL_CONFIG),
+    ro(PHOENIX_LOG_AUTHORITY),
+    ...between,
+    ro(EMBER_STATE),
+    rw(EMBER_VAULT),
+    ro(EMBER_ID),
+    ro(PHOENIX_ID),
+    ro(TOKEN_PROGRAM_ID),
+  ]
+}
+
+/**
+ * Moves USDC from the vault into its Phoenix account. `who` is the owner or
+ * the second key. The amount counts against the weekly limit the moment it
+ * moves, and is refused over the limit, inside a lock, while a perps request
+ * waits, and while Phoenix has not activated the account.
+ */
+export function phoenixDeposit(vault: Vault, who: PublicKey, amount: bigint, exchange: PhoenixExchange = PHOENIX): TransactionInstruction {
+  const keys = [...phoenixMove(vault, who, exchange, [rw(exchange.globalVault)]), ...watched(vault), ...exchange.lists.map(rw)]
+  return instruction('phoenix_deposit', keys, u64(amount))
+}
+
+/**
+ * Brings USDC back from Phoenix to the vault's own token account. `who` is
+ * the owner or the second key. Never refused by a lock or a limit. Refused
+ * when Phoenix would queue the request instead of paying at once: ask for
+ * less, or again later. Only what the program's book explains counts as
+ * coming back; anything above it arrives as plain balance.
+ */
+export function phoenixWithdraw(vault: Vault, who: PublicKey, amount: bigint, exchange: PhoenixExchange = PHOENIX): TransactionInstruction {
+  const between = [rw(exchange.perpAssetMap), rw(exchange.globalVault), rw(exchange.withdrawQueue)]
+  return instruction('phoenix_withdraw', [...phoenixMove(vault, who, exchange, between), ...exchange.lists.map(rw)], u64(amount))
+}
+
+export interface PhoenixOrder {
+  market: PhoenixMarket
+  sell: boolean
+  baseLots: bigint
+  /** Least to fill, or the order does nothing. Zero for any. */
+  minBaseLots: bigint
+  /** Worst price accepted, in the market's ticks. */
+  priceLimit: bigint
+  /** May only shrink a position. Never refused by a lock or a limit. */
+  reduceOnly: boolean
+}
+
+/**
+ * One market order, filled in the same transaction or not at all. Nothing
+ * rests on the book. `who` is the owner or the second key. An order that adds
+ * risk is undone, fill and all, if the account then breaks a rule: entry cost
+ * over the leverage cap times the book, winnings in the account that do not
+ * fit under the limit, or more than MAX_PHOENIX positions. Set the compute
+ * unit limit: Phoenix alone uses about 170,000 for the order on mainnet.
+ */
+export function phoenixOrder(vault: Vault, who: PublicKey, order: PhoenixOrder, exchange: PhoenixExchange = PHOENIX): TransactionInstruction {
+  const keys = [
+    signer(who),
+    rw(vault.address),
+    ro(vault.authority),
+    ro(vault.token),
+    rw(vault.phoenix.trader),
+    rw(PHOENIX_GLOBAL_CONFIG),
+    ro(PHOENIX_LOG_AUTHORITY),
+    rw(exchange.perpAssetMap),
+    rw(order.market.orderbook),
+    rw(order.market.spline),
+    ro(PHOENIX_ID),
+    // an order that adds risk is shown Jupiter's accounts first; a way out needs none of them
+    ...(order.reduceOnly ? [] : watched(vault)),
+    ...exchange.lists.map(rw),
+  ]
+  return instruction(
+    'phoenix_order',
+    keys,
+    u8(order.sell ? 1 : 0),
+    u64(order.baseLots),
+    u64(order.minBaseLots),
+    u64(order.priceLimit),
+    u8(order.reduceOnly ? 1 : 0),
+  )
+}
+
+/**
+ * Records what happened to the Phoenix account since the program last touched
+ * it: funding its positions settled, or a position somebody else closed, which
+ * writes the account off and locks the vault. Anyone may send it.
+ */
+export function phoenixSync(vault: Vault): TransactionInstruction {
+  return instruction('phoenix_sync', [rw(vault.address), ro(vault.authority), ro(vault.phoenix.trader)])
 }
 
 export interface BetTrade {

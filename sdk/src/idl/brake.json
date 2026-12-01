@@ -1067,6 +1067,94 @@
       "args": []
     },
     {
+      "name": "claim_share",
+      "discriminator": [
+        42,
+        18,
+        161,
+        15,
+        129,
+        155,
+        240,
+        52
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token",
+          "writable": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "mint",
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "destination",
+          "writable": true
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "deposit",
       "discriminator": [
         242,
@@ -1609,6 +1697,614 @@
       ]
     },
     {
+      "name": "phoenix_deposit",
+      "discriminator": [
+        72,
+        138,
+        190,
+        133,
+        45,
+        38,
+        66,
+        98
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token",
+          "writable": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "mint",
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "phoenix_token",
+          "writable": true
+        },
+        {
+          "name": "phoenix_mint",
+          "writable": true
+        },
+        {
+          "name": "trader",
+          "writable": true
+        },
+        {
+          "name": "global_config",
+          "writable": true,
+          "address": "2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ"
+        },
+        {
+          "name": "log_authority",
+          "address": "GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS"
+        },
+        {
+          "name": "global_vault",
+          "writable": true
+        },
+        {
+          "name": "ember_state",
+          "address": "6ur7v6AXNpnHeEb6xuk7PyezvZ1i5GrgYyWZkNCpzbRz"
+        },
+        {
+          "name": "ember_vault",
+          "writable": true,
+          "address": "FKcEb4TdPDTRuMnQDpSEPQBcrm15S73xiUD6Qf8ZLUkq"
+        },
+        {
+          "name": "ember",
+          "address": "EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy"
+        },
+        {
+          "name": "phoenix",
+          "address": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih"
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "phoenix_order",
+      "discriminator": [
+        175,
+        104,
+        254,
+        94,
+        4,
+        92,
+        0,
+        98
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token",
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "trader",
+          "writable": true
+        },
+        {
+          "name": "global_config",
+          "writable": true,
+          "address": "2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ"
+        },
+        {
+          "name": "log_authority",
+          "address": "GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS"
+        },
+        {
+          "name": "perp_asset_map",
+          "writable": true
+        },
+        {
+          "name": "orderbook",
+          "writable": true
+        },
+        {
+          "name": "spline",
+          "writable": true
+        },
+        {
+          "name": "phoenix",
+          "address": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "PhoenixOrderArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "phoenix_register",
+      "discriminator": [
+        73,
+        141,
+        116,
+        92,
+        175,
+        40,
+        184,
+        93
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "trader",
+          "writable": true
+        },
+        {
+          "name": "phoenix_mint"
+        },
+        {
+          "name": "phoenix_token",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "authority"
+              },
+              {
+                "kind": "account",
+                "path": "token_program"
+              },
+              {
+                "kind": "account",
+                "path": "phoenix_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "global_config",
+          "address": "2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ"
+        },
+        {
+          "name": "log_authority",
+          "address": "GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS"
+        },
+        {
+          "name": "phoenix",
+          "address": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih"
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "phoenix_sync",
+      "discriminator": [
+        155,
+        39,
+        53,
+        3,
+        0,
+        110,
+        245,
+        151
+      ],
+      "accounts": [
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "trader"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "phoenix_withdraw",
+      "discriminator": [
+        208,
+        88,
+        17,
+        228,
+        156,
+        181,
+        89,
+        222
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token",
+          "writable": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "mint",
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "phoenix_token",
+          "writable": true
+        },
+        {
+          "name": "phoenix_mint",
+          "writable": true
+        },
+        {
+          "name": "trader",
+          "writable": true
+        },
+        {
+          "name": "global_config",
+          "writable": true,
+          "address": "2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ"
+        },
+        {
+          "name": "log_authority",
+          "address": "GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS"
+        },
+        {
+          "name": "perp_asset_map",
+          "writable": true
+        },
+        {
+          "name": "global_vault",
+          "writable": true
+        },
+        {
+          "name": "withdraw_queue",
+          "writable": true
+        },
+        {
+          "name": "ember_state",
+          "address": "6ur7v6AXNpnHeEb6xuk7PyezvZ1i5GrgYyWZkNCpzbRz"
+        },
+        {
+          "name": "ember_vault",
+          "writable": true,
+          "address": "FKcEb4TdPDTRuMnQDpSEPQBcrm15S73xiUD6Qf8ZLUkq"
+        },
+        {
+          "name": "ember",
+          "address": "EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy"
+        },
+        {
+          "name": "phoenix",
+          "address": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih"
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "set_rules",
       "discriminator": [
         66,
@@ -1660,6 +2356,57 @@
               "name": "Rules"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "set_share",
+      "discriminator": [
+        136,
+        203,
+        138,
+        162,
+        150,
+        168,
+        41,
+        61
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "Vault"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "share_bps",
+          "type": "u16"
         }
       ]
     },
@@ -1979,6 +2726,19 @@
   ],
   "events": [
     {
+      "name": "PhoenixBooked",
+      "discriminator": [
+        250,
+        151,
+        84,
+        127,
+        249,
+        197,
+        190,
+        139
+      ]
+    },
+    {
       "name": "Requested",
       "discriminator": [
         193,
@@ -2028,6 +2788,19 @@
         124,
         145,
         238
+      ]
+    },
+    {
+      "name": "SharePaid",
+      "discriminator": [
+        36,
+        246,
+        242,
+        254,
+        175,
+        66,
+        177,
+        78
       ]
     },
     {
@@ -2162,6 +2935,66 @@
       "code": 6020,
       "name": "InvalidMint",
       "msg": "the token must have six decimals"
+    },
+    {
+      "code": 6021,
+      "name": "NoPhoenixAccount",
+      "msg": "the vault has no Phoenix account"
+    },
+    {
+      "code": 6022,
+      "name": "InvalidPhoenixAccount",
+      "msg": "not a Phoenix account only this vault's authority can trade and withdraw from"
+    },
+    {
+      "code": 6023,
+      "name": "PhoenixInUse",
+      "msg": "the Phoenix account can only be set again while nothing of the vault's is in it"
+    },
+    {
+      "code": 6024,
+      "name": "PhoenixFrozen",
+      "msg": "Phoenix has not activated the account, and only Phoenix can"
+    },
+    {
+      "code": 6025,
+      "name": "PhoenixUnreadable",
+      "msg": "the Phoenix account cannot be read; reducing and withdrawing are still allowed"
+    },
+    {
+      "code": 6026,
+      "name": "PhoenixExcess",
+      "msg": "winnings in the Phoenix account must come back to the vault before more is put at risk"
+    },
+    {
+      "code": 6027,
+      "name": "WithdrawQueued",
+      "msg": "Phoenix did not pay the withdrawal at once; ask for less or ask again later"
+    },
+    {
+      "code": 6028,
+      "name": "NotReducing",
+      "msg": "a reduce-only order may only shrink positions"
+    },
+    {
+      "code": 6029,
+      "name": "InvalidShare",
+      "msg": "a share is at most 10000 and needs a second key"
+    },
+    {
+      "code": 6030,
+      "name": "ShareLocked",
+      "msg": "the share cannot be lowered or the key replaced while the vault has anything in Phoenix"
+    },
+    {
+      "code": 6031,
+      "name": "ShareOwed",
+      "msg": "the second key must be paid its accrued share first"
+    },
+    {
+      "code": 6032,
+      "name": "ShareReserved",
+      "msg": "this would take the vault below what it owes the second key"
     }
   ],
   "types": [
@@ -2212,6 +3045,43 @@
           {
             "name": "min_out",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Funded",
+      "docs": [
+        "A second key can be given a share of what its trading on Phoenix brings home."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "share_bps",
+            "type": "u16"
+          },
+          {
+            "name": "owed",
+            "docs": [
+              "Share accrued and not yet paid. No instruction takes the token balance below it."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "banked",
+            "docs": [
+              "What Phoenix has returned, as counted, less what was sent. Money still there counts as",
+              "nothing, so a gain is only a gain once the stake that made it is home too."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "high",
+            "docs": [
+              "The most `banked` has been. A share accrues on a rise above it."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -2340,6 +3210,170 @@
           {
             "name": "counter",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Phoenix",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trader",
+            "docs": [
+              "The vault's trader account at Phoenix. None until one is registered."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "token",
+            "docs": [
+              "Where the authority holds the token Phoenix takes as collateral, on its way in and out."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "reserved",
+            "docs": [
+              "Moved in and not yet returned or written off. Counted in `at_risk`."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "book",
+            "docs": [
+              "What this program can account for of the collateral in the trader account: what it moved",
+              "in, less what it took out, plus what its own calls and the positions' funding changed.",
+              "Anyone can add collateral to the account, and nothing above this is ever counted."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "held",
+            "docs": [
+              "What the account held when it was last written off and has not left it since. Whose it",
+              "is can no longer be told, so all of it stays in `at_risk` until it is out."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "positions",
+            "docs": [
+              "The positions as this program last left them."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "PhoenixPosition"
+                  }
+                },
+                4
+              ]
+            }
+          },
+          {
+            "name": "blind",
+            "docs": [
+              "The account could not be read the last time this program looked. Calls may have gone",
+              "out unread since, so nothing it shows when it can be read again is taken on trust."
+            ],
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PhoenixBooked",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "collateral",
+            "type": "i64"
+          },
+          {
+            "name": "book",
+            "type": "u64"
+          },
+          {
+            "name": "reserved",
+            "type": "u64"
+          },
+          {
+            "name": "lost",
+            "type": "u64"
+          },
+          {
+            "name": "at_risk",
+            "type": "u64"
+          },
+          {
+            "name": "owed",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PhoenixOrderArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "sell",
+            "type": "bool"
+          },
+          {
+            "name": "base_lots",
+            "type": "u64"
+          },
+          {
+            "name": "min_base_lots",
+            "type": "u64"
+          },
+          {
+            "name": "price_limit",
+            "type": "u64"
+          },
+          {
+            "name": "reduce_only",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PhoenixPosition",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "asset",
+            "type": "u64"
+          },
+          {
+            "name": "base",
+            "type": "i64"
+          },
+          {
+            "name": "quote",
+            "docs": [
+              "What the position cost to enter, signed against `base`."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "funding",
+            "docs": [
+              "Funding Phoenix has settled on the position since it was opened."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -2483,6 +3517,26 @@
       }
     },
     {
+      "name": "SharePaid",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "trader",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "Staked",
       "type": {
         "kind": "struct",
@@ -2609,6 +3663,22 @@
                 4
               ]
             }
+          },
+          {
+            "name": "phoenix",
+            "type": {
+              "defined": {
+                "name": "Phoenix"
+              }
+            }
+          },
+          {
+            "name": "funded",
+            "type": {
+              "defined": {
+                "name": "Funded"
+              }
+            }
           }
         ]
       }
@@ -2689,6 +3759,14 @@
       ],
       "type": "u64",
       "value": "20000000"
+    },
+    {
+      "name": "SHARE_ONE",
+      "docs": [
+        "A share of 10_000 is all of it."
+      ],
+      "type": "u16",
+      "value": "10000"
     },
     {
       "name": "VAULT_SEED",
