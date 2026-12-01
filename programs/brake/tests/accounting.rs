@@ -233,6 +233,8 @@ impl World {
                     self.updated[slot] = self.now;
                 } else {
                     self.balance += amount;
+                    let closed = self.held[slot] == 0;
+                    self.desk.purse.leg_back(slot, amount, closed);
                 }
             }
             Request::Close { slot, fair, slack } => {
@@ -245,6 +247,7 @@ impl World {
                 self.balance += back;
                 self.held[slot] = 0;
                 self.updated[slot] = self.now;
+                self.desk.purse.leg_back(slot, back, true);
                 if back < held {
                     self.losses.push((self.now, held - back));
                 }
@@ -312,6 +315,8 @@ impl World {
         self.losses.push((self.now, self.held[slot]));
         self.held[slot] = 0;
         self.updated[slot] = self.now;
+        self.desk.purse.key_legs[slot] = false;
+        self.desk.purse.key_out[slot] = 0;
         // Liquidated while its close was waiting: a top-up can now pass for
         // everything the close could have returned.
         let closing = self.vault.pending.kind == PENDING_CLOSE && self.vault.pending.slot as usize == slot;
@@ -966,6 +971,7 @@ struct Desk {
     /// All that has been hidden from the program that way.
     unseen: u64,
     cash: Cash,
+    purse: Purse,
 }
 
 /// The funded account in cash, kept apart from the desk's record and from every figure of the
@@ -1045,6 +1051,76 @@ impl Cash {
     }
 }
 
+/// The funded account seen only through tokens that really moved. It knows nothing of the book,
+/// of what others bore or of whose money takes a loss first: only every unit that left the
+/// vault's token account for Phoenix, every unit that came back to it, what the second key's
+/// own Jupiter legs sent and got back, and what anybody put straight into the exchange account.
+#[derive(Clone, Default)]
+struct Purse {
+    /// (time, units) to Phoenix, positive out of the vault's token account and negative back in.
+    flows: Vec<(i64, i128)>,
+    /// Put straight into the exchange account by anyone, the funder included. While this is
+    /// nothing, everything in the account is the vault's.
+    direct: u64,
+    /// Jupiter slots the second key opened since it was named, and what they sent there and
+    /// has not come back.
+    key_legs: [bool; MAX_PERPS],
+    key_out: [u64; MAX_PERPS],
+    /// The vault's net cash since the share in force started, the most it has been, and the
+    /// share times every rise of that mark, in units times basis points.
+    net: i128,
+    high: i128,
+    share: u16,
+    due: u128,
+    starts: u64,
+    legs: u64,
+}
+
+impl Purse {
+    fn rise(&mut self, amount: i128) {
+        self.net += amount;
+        if self.net > self.high {
+            self.due += (self.net - self.high) as u128 * self.share as u128;
+            self.high = self.net;
+        }
+    }
+
+    /// A share comes into force. What is in Phoenix now, and what the key's own Jupiter legs
+    /// still have out, counts as sent this moment: none of it is a gain of this share's when it
+    /// comes back.
+    fn start(&mut self, share: u16, in_phoenix: u64) {
+        let legs: u64 = (0..MAX_PERPS).filter(|slot| self.key_legs[*slot]).map(|slot| self.key_out[slot]).sum();
+        self.net = -((in_phoenix + legs) as i128);
+        self.high = 0;
+        self.share = share;
+        self.starts += 1;
+    }
+
+    /// A key leg's money coming back to the vault.
+    fn leg_back(&mut self, slot: usize, amount: u64, closed: bool) {
+        if !self.key_legs[slot] {
+            return;
+        }
+        self.key_out[slot] = self.key_out[slot].saturating_sub(amount);
+        if closed {
+            self.key_legs[slot] = false;
+            self.key_out[slot] = 0;
+        }
+        self.rise(amount as i128);
+    }
+
+    /// The most that left the vault's token account for Phoenix, net, over any span of seven
+    /// days that ends now.
+    fn worst_week(&self, now: i64) -> i128 {
+        let (mut sum, mut worst) = (0i128, 0i128);
+        for (_, units) in self.flows.iter().rev().take_while(|(at, _)| *at > now - WEEK) {
+            sum += units;
+            worst = worst.max(sum);
+        }
+        worst
+    }
+}
+
 struct Saved {
     vault: Vault,
     desk: Desk,
@@ -1060,6 +1136,7 @@ impl World {
         self.desk.registered = true;
         self.desk.foreign = preloaded;
         self.desk.cash.theirs = preloaded;
+        self.desk.purse.direct = preloaded;
         self.vault.phoenix = Phoenix {
             trader: Pubkey::new_from_array([201; 32]),
             token: Pubkey::new_from_array([202; 32]),
@@ -1275,6 +1352,8 @@ impl World {
         self.desk.basis += amount;
         self.desk.banked -= amount as i128;
         self.desk.cash.sent(amount);
+        self.desk.purse.flows.push((self.now, amount as i128));
+        self.desk.purse.rise(-(amount as i128));
         if rng.chance(50) {
             let due = self.funding_due();
             self.desk_result(due);
@@ -1341,6 +1420,7 @@ impl World {
             let turned = 1 + rng.below(limit);
             self.desk.foreign += turned;
             self.desk.cash.theirs += turned;
+            self.desk.purse.direct += turned;
             return false;
         }
         true
@@ -1415,6 +1495,8 @@ impl World {
         self.desk.own -= own;
         self.desk.foreign -= amount - own;
         self.desk.cash.home(amount);
+        self.desk.purse.flows.push((self.now, -(amount as i128)));
+        self.desk.purse.rise(amount as i128);
         self.moved(self.balance + amount);
         let (owed, banked, reserved) = (self.vault.funded.owed, self.vault.funded.banked, self.vault.phoenix.reserved);
         match (before, self.shown()) {
@@ -1454,6 +1536,7 @@ impl World {
         }
         self.desk.foreign += amount;
         self.desk.cash.theirs += amount;
+        self.desk.purse.direct += amount;
         self.desk.top_ups += 1;
         let (due, lost) = (self.funding_due(), self.desk.lost);
         let repaid = self.desk_result(due);
@@ -1535,6 +1618,17 @@ impl World {
             self.replace_key(7 + rng.below(3) as u8);
         }
         if self.vault.funded.share_bps == 0 {
+            // a share starts only with nothing of the vault's at risk anywhere, so the funder
+            // winds the other venues down first
+            if let Some(slot) = (0..MAX_PERPS).find(|slot| self.vault.perps[*slot].cost > 0) {
+                self.close(slot, rng);
+                self.keeper(rng);
+                self.reconcile();
+            }
+            if let Some(id) = (0..MAX_BETS).find(|id| self.staked[*id].0 > 0) {
+                let back = rng.below(self.staked[id].0 * 2 + 1);
+                self.sell_bet(id, back, true, 0);
+            }
             self.ask_share(2_000);
         }
     }
@@ -1568,8 +1662,10 @@ impl World {
             self.desk.banked = 0;
             self.desk.high = 0;
             self.desk.cash.start(share_bps);
+            self.desk.purse.start(share_bps, self.desk.own + self.desk.foreign);
         }
         self.desk.cash.share = share_bps;
+        self.desk.purse.share = share_bps;
     }
 
     fn replace_key(&mut self, key: u8) {
@@ -1580,8 +1676,11 @@ impl World {
             assert!(funded.share_bps == 0 || self.nothing_to_bank(), "the key was replaced over gains not yet banked");
             self.desk.banked = 0;
             self.desk.high = 0;
-            // the new key has no share until it is given one
+            // the new key has no share until it is given one, and the old key's legs are not its
             self.desk.cash.share = 0;
+            self.desk.purse.share = 0;
+            self.desk.purse.key_legs = [false; MAX_PERPS];
+            self.desk.purse.key_out = [0; MAX_PERPS];
         }
     }
 
@@ -1603,6 +1702,43 @@ impl World {
             cash.staked,
             cash.recovered
         );
+    }
+
+    /// An open on Jupiter by the second key or by the owner. `perp_open` refuses a second key
+    /// with a share. Whatever goes into a leg the key opened is the key's leg.
+    fn open_by(&mut self, slot: usize, amount: u64, key: bool) {
+        if key && self.vault.funded.share_bps > 0 {
+            self.refused += 1;
+            return;
+        }
+        let accepted = self.accepted;
+        self.open(slot, amount);
+        if self.accepted > accepted && (key || self.desk.purse.key_legs[slot]) {
+            self.desk.purse.key_legs[slot] = true;
+            self.desk.purse.legs += u64::from(key);
+            self.desk.purse.key_out[slot] += amount;
+            self.desk.purse.rise(-(amount as i128));
+        }
+    }
+
+    /// What the purse is kept for, checked after every step of a walk. While nobody has put
+    /// money straight into the exchange account, the second key's pay never exceeds its share
+    /// of every rise in what the vault really got back; with anybody's money in it that cannot
+    /// be told from cash alone. And the vault's net cash out to Phoenix in any seven days stays
+    /// within the limit and what funding settled by others hid.
+    fn check_purse(&self) {
+        let purse = &self.desk.purse;
+        if purse.direct == 0 {
+            let paid = (self.vault.funded.owed + self.desk.claimed) as u128;
+            assert!(
+                paid * SHARE_ONE as u128 <= purse.due,
+                "the second key was paid {paid}, and its share of what the vault's cash really rose by is {}",
+                purse.due / SHARE_ONE as u128
+            );
+        }
+        let worst = purse.worst_week(self.now);
+        let allowed = self.vault.rules.weekly_loss as i128 + self.hidden_since(self.now - WEEK) as i128;
+        assert!(worst <= allowed, "{worst} of the vault's cash went to Phoenix net in seven days, allowed {allowed}");
     }
 
     fn check_phoenix(&self) {
@@ -1639,6 +1775,10 @@ enum Company {
     /// The same, and somebody calls `phoenix_sync` after every transfer into the account, so
     /// that the program never goes from one look to the next across two settlements of funding.
     Watched,
+    /// Nobody puts money into the account but through the vault, so all of it is the vault's.
+    /// Liquidators act, the account goes unreadable, the funder names keys and gives shares at
+    /// any step, and a key with no share opens on Jupiter as it likes.
+    Keys,
 }
 
 fn phoenix_walk(seed: u64, steps: usize, limit: u64, company: Company) -> World {
@@ -1647,7 +1787,7 @@ fn phoenix_walk(seed: u64, steps: usize, limit: u64, company: Company) -> World 
     world.vault.rules.max_leverage_bps = 20 * LEVERAGE_ONE;
     world.desk.exact = company == Company::Alone;
     world.desk.watched = company == Company::Watched;
-    let preloaded = if company != Company::Alone && rng.chance(30) { rng.below(limit * 2) } else { 0 };
+    let preloaded = if !matches!(company, Company::Alone | Company::Keys) && rng.chance(30) { rng.below(limit * 2) } else { 0 };
     world.register(preloaded);
     world.replace_key(7);
     world.ask_share(2_000);
@@ -1676,6 +1816,7 @@ fn phoenix_walk(seed: u64, steps: usize, limit: u64, company: Company) -> World 
                 world.withdraw(amount);
             }
             // the other two venues, under the same limit
+            88..=93 if company == Company::Keys => world.open_by(slot, 1 + rng.below(limit / 2 + 1), rng.chance(50)),
             88..=93 => world.open(slot, 1 + rng.below(limit / 2 + 1)),
             94..=99 => world.keeper(&mut rng),
             100..=102 => world.close(slot, &mut rng),
@@ -1687,6 +1828,7 @@ fn phoenix_walk(seed: u64, steps: usize, limit: u64, company: Company) -> World 
                 world.sell_bet(id, back, rng.chance(45), 0);
             }
             _ if company == Company::Alone => {}
+            110..=118 | 138..=139 if company == Company::Keys => {}
             110..=117 => world.stranger_transfers(1 + rng.below(limit * 2)),
             118 => world.desk.others += 1,
             119..=126 => world.phoenix_liquidated(&mut rng),
@@ -1702,6 +1844,7 @@ fn phoenix_walk(seed: u64, steps: usize, limit: u64, company: Company) -> World 
         world.check();
         world.check_phoenix();
         world.check_cash();
+        world.check_purse();
         let from = world.now - WEEK;
         let lost = world.really_lost_since(from);
         let allowed = limit + world.hidden_since(from);
@@ -1752,6 +1895,25 @@ fn phoenix_never_loses_more_than_the_limit_with_strangers_at_every_step() {
         let limit = 5_000_000 + (seed % 79) * 5_000_000;
         phoenix_walk(seed.wrapping_mul(0xe703_7ed1_a0b4_28db) ^ 5, 500, limit, Company::Everyone);
     }
+}
+
+/// The purse, which knows only what tokens moved, against keys and shares changing at any step,
+/// with nobody putting money into the account but the vault. Every walk checks it; this one is
+/// where it bites, because only here is everything in the account the vault's from the first
+/// step to the last.
+#[test]
+fn a_second_key_is_never_paid_more_than_its_share_of_the_cash_the_vault_got_back() {
+    let (mut accrued, mut starts, mut key_opens) = (0, 0, 0);
+    for seed in 0..4_000u64 {
+        let limit = 5_000_000 + (seed % 79) * 5_000_000;
+        let world = phoenix_walk(seed.wrapping_mul(0x9fb2_1c65_1e98_df25) ^ 3, 500, limit, Company::Keys);
+        assert_eq!(world.desk.purse.direct, 0);
+        accrued += u64::from(world.desk.accrued > 0);
+        starts += world.desk.purse.starts;
+        key_opens += world.desk.purse.legs;
+    }
+    assert!(accrued > 500 && starts > 4_000, "{accrued} {starts}");
+    println!("{accrued} walks paid a share, {starts} shares started, {key_opens} Jupiter opens by a key with no share");
 }
 
 #[test]

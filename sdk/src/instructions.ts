@@ -2,7 +2,7 @@ import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID } from '@solana/spl-token
 import { PublicKey, SystemProgram, TransactionInstruction, type AccountMeta } from '@solana/web3.js'
 import { Buffer } from 'buffer'
 import { i64, optionU64, u16, u32, u64, u8 } from './bytes'
-import { JUPITER_ID, MARKET_TREASURY, PERPETUALS, PMAMM_ID, POOL, PROGRAM_ID, USDC, USDC_MINT, type Custody } from './constants'
+import { JUPITER_ID, MARKET_TREASURY, PERPETUALS, PMAMM_ID, POOL, PROGRAM_ID, USDC, USDC_MINT, WITHDRAW_ALL, type Custody } from './constants'
 import idl from './idl/brake.json'
 import { JUPITER_EVENT_AUTHORITY, SIDE_BYTE, collateralCustody, locatePosition, positionAddress, requestAddress, type Side } from './jupiter'
 import {
@@ -339,15 +339,30 @@ export function phoenixDeposit(vault: Vault, who: PublicKey, amount: bigint, exc
 /**
  * Brings USDC back from Phoenix to the vault's own token account. `who` is
  * the owner or the second key. Never refused by a lock or the loss limit.
- * Refused with `OverLeverage` when it would leave an open position over the
- * leverage cap: close first, then withdraw. Refused when Phoenix would queue
- * the request instead of paying at once: ask for less, or again later. Only
- * what the program's book explains counts as coming back; anything above it
- * arrives as plain balance.
+ * While the book holds something, refused with `OverLeverage` when it would
+ * leave an open position over the leverage cap: close first, then withdraw.
+ * Once the book is empty (written off, or lost past it) nothing of the
+ * program's refuses it. Refused when Phoenix would queue the request instead
+ * of paying at once: ask for less, or again later. Only what the program's
+ * book explains counts as coming back; anything above it arrives as plain
+ * balance. `WITHDRAW_ALL` as the amount takes everything in the account as
+ * the program reads it inside the call; `phoenixWithdrawAll` builds that.
  */
 export function phoenixWithdraw(vault: Vault, who: PublicKey, amount: bigint, exchange: PhoenixExchange = PHOENIX): TransactionInstruction {
   const between = [rw(exchange.perpAssetMap), rw(exchange.globalVault), rw(exchange.withdrawQueue)]
   return instruction('phoenix_withdraw', [...phoenixMove(vault, who, exchange, between), ...exchange.lists.map(rw)], u64(amount))
+}
+
+/**
+ * Brings everything in the Phoenix account home in one instruction, read
+ * inside it, so that nothing anyone sends in first keeps it from ending
+ * empty. Close every position first: Phoenix refuses taking the margin from
+ * under one. An empty account frees one that was written off or lost past
+ * its book. Refused with `PhoenixUnreadable` when the program cannot read the
+ * account; with nothing in it, it only looks.
+ */
+export function phoenixWithdrawAll(vault: Vault, who: PublicKey, exchange: PhoenixExchange = PHOENIX): TransactionInstruction {
+  return phoenixWithdraw(vault, who, WITHDRAW_ALL, exchange)
 }
 
 export interface PhoenixOrder {

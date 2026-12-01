@@ -2984,7 +2984,7 @@
     {
       "code": 6030,
       "name": "ShareLocked",
-      "msg": "a share cannot be started or lowered, nor a key with a share replaced, while the vault has anything in Phoenix"
+      "msg": "a share cannot be started while the vault has anything at risk, nor lowered, nor a key with a share replaced, while it has anything in Phoenix"
     },
     {
       "code": 6031,
@@ -3799,6 +3799,14 @@
       "name": "WIPEOUT_LOCK",
       "type": "i64",
       "value": "86400"
+    },
+    {
+      "name": "WITHDRAW_ALL",
+      "docs": [
+        "Asked of `phoenix_withdraw`, everything in the account as it stands when the call runs."
+      ],
+      "type": "u64",
+      "value": "18446744073709551615"
     }
   ]
 }

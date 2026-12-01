@@ -42,6 +42,8 @@ export const MAX_PERPS = 6
 export const MAX_BETS = 4
 export const MAX_PHOENIX = 4
 export const SHARE_ONE = 10_000
+/** As the amount of `phoenix_withdraw`: everything in the account, read inside the call. */
+export const WITHDRAW_ALL = 0xffff_ffff_ffff_ffffn
 export const LOOSEN_DELAY = 72 * 3_600
 export const WIPEOUT_LOCK = 24 * 3_600
 export const LEVERAGE_ONE = 10_000

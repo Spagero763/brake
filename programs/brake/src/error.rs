@@ -62,7 +62,7 @@ pub enum BrakeError {
     NotReducing,
     #[msg("a share is at most 10000 and needs a second key")]
     InvalidShare,
-    #[msg("a share cannot be started or lowered, nor a key with a share replaced, while the vault has anything in Phoenix")]
+    #[msg("a share cannot be started while the vault has anything at risk, nor lowered, nor a key with a share replaced, while it has anything in Phoenix")]
     ShareLocked,
     #[msg("the second key must be paid its accrued share first")]
     ShareOwed,

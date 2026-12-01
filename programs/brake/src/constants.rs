@@ -22,6 +22,10 @@ pub const MAX_PHOENIX: usize = 4;
 /// exists for it, and no gain is large enough to make it good.
 pub const BORNE_UNKNOWN: u64 = u64::MAX;
 
+/// Asked of `phoenix_withdraw`, everything in the account as it stands when the call runs.
+#[constant]
+pub const WITHDRAW_ALL: u64 = u64::MAX;
+
 /// A share of 10_000 is all of it.
 #[constant]
 pub const SHARE_ONE: u16 = 10_000;

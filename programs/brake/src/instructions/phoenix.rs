@@ -408,9 +408,13 @@ pub struct PhoenixWithdraw<'info> {
 }
 
 /// Brings money back to the vault's own token account and nowhere else. It reads no lock and no
-/// loss limit. The one rule it does read is the leverage cap, and only while a position is
-/// open: collateral may not be taken from under a position past the cap, and a position can
-/// always be closed first. When Phoenix cannot pay at once it queues the request and pays it
+/// loss limit. The one rule it does read is the leverage cap, and only while a position is open
+/// and the book holds something: collateral the vault counts may not be taken from under a
+/// position past the cap, and a position can always be closed first. Once the book is empty,
+/// whatever of the vault's is left there is booked as lost already, and taking anything home
+/// only lowers what is exposed, so nothing refuses it. `WITHDRAW_ALL` takes everything the
+/// account holds as this call reads it, so that nothing sent in ahead of it keeps the account
+/// from being seen empty. When Phoenix cannot pay at once it queues the request and pays it
 /// later through a token account anyone can send to; that is refused here, which undoes the
 /// request.
 pub fn handle_phoenix_withdraw<'info>(ctx: Context<'info, PhoenixWithdraw<'info>>, amount: u64) -> Result<()> {
@@ -422,6 +426,18 @@ pub fn handle_phoenix_withdraw<'info>(ctx: Context<'info, PhoenixWithdraw<'info>
     let authority = a.authority.key();
     let before = phoenix::read_trader(&a.trader, &authority)?;
     a.vault.phoenix_sync(now, before.as_ref().map(|t| &t.seen));
+    let amount = if amount == WITHDRAW_ALL {
+        let there = before.as_ref().ok_or(BrakeError::PhoenixUnreadable)?.seen.collateral.max(0) as u64;
+        if there == 0 {
+            // the look above has seen it empty already
+            emit!(settled(&a.vault));
+            return Ok(());
+        }
+        there
+    } else {
+        amount
+    };
+    let capped = a.vault.phoenix.book > 0;
     let (balance, wrapped) = (a.token.amount, a.phoenix_token.amount);
 
     let vault_key = a.vault.key();
@@ -475,7 +491,9 @@ pub fn handle_phoenix_withdraw<'info>(ctx: Context<'info, PhoenixWithdraw<'info>
     };
     a.vault.phoenix_booked(&before.seen, &after.seen, 0, paid, before.others == after.others);
     // with nothing open this asks nothing
-    a.vault.check_phoenix_leverage(&after.seen)?;
+    if capped {
+        a.vault.check_phoenix_leverage(&after.seen)?;
+    }
     emit!(booked(&a.vault, after.seen.collateral));
     Ok(())
 }
