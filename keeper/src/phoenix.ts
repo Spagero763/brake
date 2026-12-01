@@ -409,10 +409,10 @@ export async function liquidate(vault: Vault): Promise<{ liquidated: boolean; re
 }
 
 /**
- * Phoenix settles an account's funding whenever the account is touched. One of the file's
- * traders moves a millionth of a dollar of its own collateral in, which is a touch anyone can make.
+ * One of the file's traders moving collateral of its own into another trader account, and the
+ * key that signs for it. Phoenix lets any account holder do this to any account.
  */
-export async function settleFunding(vault: Vault): Promise<string> {
+export function topUp(trader: PublicKey, amount: bigint): { instruction: TransactionInstruction; signer: Keypair } {
   const actor = file.actors.find((a) => a.name === 'taker0')!
   const keys = [
     ro(PHOENIX_ID),
@@ -420,11 +420,20 @@ export async function settleFunding(vault: Vault): Promise<string> {
     ro(PHOENIX_GLOBAL_CONFIG),
     signs(key(actor.pubkey)),
     rw(key(actor.traderAccount)),
-    rw(traderAddress(vault.authority)),
+    rw(trader),
     ro(LOCAL_EXCHANGE.perpAssetMap),
     ...LOCAL_EXCHANGE.lists.map(rw),
   ]
-  return sendAs([new TransactionInstruction({ programId: PHOENIX_ID, keys, data: Buffer.concat([tag('transfer_collateral'), u64(1)]) })])
+  const instruction = new TransactionInstruction({ programId: PHOENIX_ID, keys, data: Buffer.concat([tag('transfer_collateral'), u64(amount)]) })
+  return { instruction, signer: signers.get(actor.pubkey)! }
+}
+
+/**
+ * Phoenix settles an account's funding whenever the account is touched. A top-up of a millionth
+ * of a dollar is a touch anyone can make.
+ */
+export function settleFunding(vault: Vault): Promise<string> {
+  return sendAs([topUp(traderAddress(vault.authority), 1n).instruction])
 }
 
 export function sync(vault: Vault): Promise<string> {

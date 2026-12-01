@@ -1,5 +1,6 @@
 import { Keypair, PublicKey, type TransactionInstruction } from '@solana/web3.js'
 import {
+  BORNE_UNKNOWN,
   LEVERAGE_ONE,
   claimShare,
   deposit,
@@ -25,7 +26,7 @@ import {
 } from 'brake-sdk'
 import { keeper, phoenixAccounts, type PhoenixStatus } from './client'
 import { Refused, chainNow, connection, send } from './env'
-import { liquidation } from './phoenix'
+import { liquidation, topUp } from './phoenix'
 
 const usdc = (n: number) => BigInt(Math.round(n * 1_000_000))
 
@@ -73,6 +74,7 @@ async function show(step: string, address: PublicKey) {
   if (!trader) return
   const position = trader.positions.find((p) => p.asset === market.asset)
   const entry = position ? Number(position.quote < 0n ? -position.quote : position.quote) / 1e6 / (Math.abs(Number(position.base)) / 10 ** market.baseLotDecimals) : 0
+  const { borne } = vault.phoenix
   console.log(
     [
       `  phoenix: collateral ${usd(trader.collateral)}`,
@@ -80,6 +82,7 @@ async function show(step: string, address: PublicKey) {
       `counted at risk ${usd(vault.phoenix.reserved + vault.phoenix.held)}`,
       position ? `position ${sol(position.base)} SOL entered at ${entry.toFixed(2)}` : 'no position',
       trader.activated ? 'active' : 'frozen',
+      ...(borne === BORNE_UNKNOWN ? ['written off'] : borne > 0n ? [`overdrawn by ${usd(borne)}`] : []),
     ].join(' | '),
   )
   if (vault.funded.shareBps > 0) {
@@ -155,13 +158,36 @@ async function ownAccount() {
   if (!same) throw new Error('the refused order left the Phoenix account changed')
   await show('the Phoenix account is byte for byte what it was', address)
 
+  const held = await state(address)
+  const entered = (await fetchTrader(connection, trader))!.positions.reduce((sum, p) => sum + (p.quote < 0n ? -p.quote : p.quote), 0n)
+  const over = Number(entered) / Number(held.phoenix.book - usdc(60))
+  await refused(`withdrawal of 60 from Phoenix, which would leave the 10 SOL at ${over.toFixed(1)}x`, [phoenixWithdraw(held, me, usdc(60), exchange)], owner)
+
   await send([order(await state(address), me, 'sell', 10, 149, true)], owner, [], ORDER_UNITS)
   await show('sold the 10 SOL with a reduce-only order', address)
 
   const back = (await state(address)).phoenix.book
   await send([phoenixWithdraw(await state(address), me, back, exchange)], owner)
-  await show(`withdrew ${usd(back)} from Phoenix: what the round trip cost is booked as lost`, address)
+  await show(`withdrew ${usd(back)} from Phoenix, which nothing refuses once the position is closed: what the round trip cost is booked as lost`, address)
 
+  await send([phoenixDeposit(await state(address), me, usdc(100), exchange)], owner)
+  await send([order(await state(address), me, 'buy', 6.5, 151)], owner, [], ORDER_UNITS)
+  const gift = topUp(trader, usdc(100))
+  await send([gift.instruction], gift.signer, [], ORDER_UNITS)
+  await show('deposited 100 and bought 6.5 SOL; then one of the exchange\'s test traders moved 100 of its own collateral into the account, which anyone with a Phoenix account can do', address)
+
+  await price(130)
+  await send([order(await state(address), me, 'sell', 6.5, 129, true)], owner, [], ORDER_UNITS)
+  await show('sold the 6.5 SOL: the loss is more than the vault had there. Its own money is booked as lost in full, and the rest, which the other collateral bore, is carried', address)
+
+  await refused('buy of 1 SOL on what is left in the account', [order(await state(address), me, 'buy', 1, 131)], owner)
+  await refused('deposit of 50 to Phoenix', [phoenixDeposit(await state(address), me, usdc(50), exchange)], owner)
+
+  const others = (await fetchTrader(connection, trader))!.collateral
+  await send([phoenixWithdraw(await state(address), me, others, exchange)], owner)
+  await show(`withdrew the ${usd(others)} left: none of it is on the books, so it arrives as plain balance, and the emptied account starts afresh`, address)
+
+  await price(150)
   await send([phoenixDeposit(await state(address), me, usdc(100), exchange)], owner)
   await send([order(await state(address), me, 'buy', 6.5, 151)], owner, [], ORDER_UNITS)
   await show('deposited 100 and bought 6.5 SOL', address)
@@ -179,17 +205,18 @@ async function ownAccount() {
 
   const written = (await state(address)).phoenix.book
   await send([phoenixSync(await state(address))], stranger)
-  await show(`stranger called phoenix_sync: the ${usd(written)} on the books is booked as lost, what is left stays counted at risk, and the vault is locked`, address)
+  await show(`stranger called phoenix_sync: the ${usd(written)} on the books is booked as lost, once; what is left stays counted at risk until it leaves, the account is marked written off, and the vault is locked`, address)
 
   await refused('deposit of 10 to Phoenix while locked', [phoenixDeposit(await state(address), me, usdc(10), exchange)], owner)
   await refused('buy of 1 SOL while locked', [order(await state(address), me, 'buy', 1, 138)], owner)
+  console.log('  an order meets the lock first; after the lock, while the account is marked written off, the same buy meets PhoenixOverdrawn, the rule that refused the buy after the top-up')
 
   await send([order(await state(address), me, 'sell', Number(sol(all - part)), 136, true)], owner, [], ORDER_UNITS)
-  await show(`sold the remaining ${sol(all - part)} SOL, which the lock never blocks; what that cost the leftover is booked on top of the write-off`, address)
+  await show(`sold the remaining ${sol(all - part)} SOL, which the lock never blocks: nothing more is booked, and less is counted at risk because less is left`, address)
 
   const left = (await fetchTrader(connection, trader))!.collateral
   await send([phoenixWithdraw(await state(address), me, left, exchange)], owner)
-  await show(`withdrew the ${usd(left)} left in the written-off account: it is plain balance, not proceeds`, address)
+  await show(`withdrew the ${usd(left)} left in the written-off account: it is plain balance, not proceeds, and what was booked stays booked; seen empty, the account loses its written-off mark`, address)
 }
 
 async function fundedAccount() {
@@ -197,11 +224,18 @@ async function fundedAccount() {
   const second = await wallet(0)
   const address = await open(owner)
   const me = second.publicKey
-  await send([setTrader(await state(address), me), setShare(await state(address), SHARE_BPS)], owner)
   await activate(address)
   console.log(`\nfunded account: owner ${owner.publicKey.toBase58()}`)
   console.log(`second key ${me.toBase58()}`)
-  await show(`vault opened with 1000 USDC and the same rules; the second key trades Phoenix for ${SHARE_BPS / 100}% of what it brings home`, address)
+
+  await send([setTrader(await state(address), me)], owner)
+  await send([phoenixDeposit(await state(address), owner.publicKey, usdc(200), exchange)], owner)
+  await show('vault opened with 1000 USDC and the same rules; the owner named a second key and moved 200 of the vault\'s to Phoenix', address)
+  await refused(`a ${SHARE_BPS / 100}% share for the second key while the vault has money in Phoenix`, [setShare(await state(address), SHARE_BPS)], owner)
+
+  await send([phoenixWithdraw(await state(address), owner.publicKey, usdc(200), exchange)], owner)
+  await send([setShare(await state(address), SHARE_BPS)], owner)
+  await show(`owner brought the 200 home, and the share is accepted: the second key trades Phoenix for ${SHARE_BPS / 100}% of what it brings home, reckoned from nothing`, address)
 
   await price(150)
   await send([phoenixDeposit(await state(address), me, usdc(200), exchange)], second)
