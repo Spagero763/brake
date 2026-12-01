@@ -451,6 +451,11 @@ impl Vault {
         self.phoenix_idle() && self.phoenix.held == 0
     }
 
+    /// Nothing of the vault's is out on any venue, nor on its way there.
+    pub fn nothing_at_risk(&self) -> bool {
+        self.phoenix_clear() && self.at_risk == 0 && self.pending.kind == PENDING_NONE
+    }
+
     /// What is held was booked lost when it was written off, and money is booked once. So
     /// this adds nothing: it moves the booking of `amount` of it to today, to count for a
     /// whole window from the day that money left or may have left.
@@ -596,14 +601,18 @@ impl Vault {
     ///
     /// A share coming into force starts the reckoning from nothing, and this is the only place
     /// a reckoning starts. Whatever was in Phoenix at that moment would come home as a gain, so
-    /// nothing may be: no book, nothing reserved, nothing held, no position.
+    /// nothing may be: no book, nothing reserved, nothing held, no position. Nor may anything be
+    /// at risk elsewhere: a key with no share may open on Jupiter, and a leg it opened there
+    /// before its share would be the unpaid half of a hedge whose other half is paid.
     pub fn change_share(&mut self, share_bps: u16) -> Result<()> {
         require!(share_bps <= SHARE_ONE, BrakeError::InvalidShare);
         require!(share_bps == 0 || self.trader != self.owner, BrakeError::InvalidShare);
         let was = self.funded.share_bps;
+        // What a write-off left needs no wait here: it is booked as lost already and comes home
+        // as plain balance, so nothing of it can accrue at either rate.
         require!(share_bps >= was || self.phoenix_idle(), BrakeError::ShareLocked);
         if was == 0 && share_bps > 0 {
-            require!(self.phoenix_clear(), BrakeError::ShareLocked);
+            require!(self.nothing_at_risk(), BrakeError::ShareLocked);
             self.funded.banked = 0;
             self.funded.high = 0;
         }
