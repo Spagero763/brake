@@ -130,9 +130,10 @@ pub fn handle_bet_buy<'info>(ctx: Context<'info, BetSwap<'info>>, args: BetArgs)
 
     let now = Clock::get()?.unix_timestamp;
     let authority = a.authority.key();
+    let watched = a.vault.watched();
     let seen = observe(&a.vault, a.token.amount, &authority, ctx.remaining_accounts)?;
     let learned = a.vault.reconcile(now, &seen);
-    let locked = sync_watched(&mut a.vault, now, &authority, ctx.remaining_accounts)?;
+    let locked = sync_watched(&mut a.vault, now, &authority, ctx.remaining_accounts.get(watched))?;
     if learned || locked {
         emit!(settled(&a.vault));
         return Ok(());

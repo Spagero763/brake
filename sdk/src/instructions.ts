@@ -49,11 +49,14 @@ function watched(vault: Vault): AccountMeta[] {
  * What every instruction that settles the books must be shown: Jupiter's
  * accounts, then the vault's Phoenix account once it has one. `perp_open` and
  * `bet_buy` read the Phoenix account; the others ignore it.
+ *
+ * The program looks for the Phoenix account right after Jupiter's accounts as
+ * the vault lists them before the instruction settles anything. That is the
+ * list built here from the vault as fetched, so the same list is right
+ * whether or not the instruction then finds a fill or a liquidation to book.
  */
 export function observed(vault: Vault): AccountMeta[] {
-  const accounts = watched(vault)
-  if (!vault.phoenix.trader.equals(PublicKey.default)) accounts.push(ro(vault.phoenix.trader))
-  return accounts
+  return vault.phoenix.trader.equals(PublicKey.default) ? watched(vault) : [...watched(vault), ro(vault.phoenix.trader)]
 }
 
 export function openVault(owner: PublicKey, value: Rules, mint: PublicKey = USDC_MINT): TransactionInstruction {
@@ -118,8 +121,9 @@ export function setRules(vault: Vault, value: Rules): TransactionInstruction {
 }
 
 /**
- * Instant while the second key has no share. With a share in force it is
- * refused until nothing of the vault's is left in Phoenix and nothing is owed.
+ * Instant while the second key has no share, and the new key has none either.
+ * With a share in force it is refused until nothing of the vault's is left in
+ * Phoenix, what a write-off left there included, and nothing is owed.
  */
 export function setTrader(vault: Vault, trader: PublicKey): TransactionInstruction {
   return instruction('set_trader', govern(vault), trader.toBuffer())
@@ -127,8 +131,10 @@ export function setTrader(vault: Vault, trader: PublicKey): TransactionInstructi
 
 /**
  * The second key's share of what its trading on Phoenix brings home, in basis
- * points. Raising it is instant. Lowering it is refused while the vault has
- * anything in Phoenix.
+ * points. Giving a key a share starts its reckoning from nothing, so it is
+ * refused while the vault has anything in Phoenix: a book, a position, or
+ * what a write-off left. Raising a share in force is instant. Lowering it is
+ * refused while the vault has a book or a position there.
  */
 export function setShare(vault: Vault, shareBps: number): TransactionInstruction {
   return instruction('set_share', govern(vault), u16(shareBps))
@@ -332,10 +338,12 @@ export function phoenixDeposit(vault: Vault, who: PublicKey, amount: bigint, exc
 
 /**
  * Brings USDC back from Phoenix to the vault's own token account. `who` is
- * the owner or the second key. Never refused by a lock or a limit. Refused
- * when Phoenix would queue the request instead of paying at once: ask for
- * less, or again later. Only what the program's book explains counts as
- * coming back; anything above it arrives as plain balance.
+ * the owner or the second key. Never refused by a lock or the loss limit.
+ * Refused with `OverLeverage` when it would leave an open position over the
+ * leverage cap: close first, then withdraw. Refused when Phoenix would queue
+ * the request instead of paying at once: ask for less, or again later. Only
+ * what the program's book explains counts as coming back; anything above it
+ * arrives as plain balance.
  */
 export function phoenixWithdraw(vault: Vault, who: PublicKey, amount: bigint, exchange: PhoenixExchange = PHOENIX): TransactionInstruction {
   const between = [rw(exchange.perpAssetMap), rw(exchange.globalVault), rw(exchange.withdrawQueue)]

@@ -8,12 +8,13 @@ use crate::{constants::*, error::BrakeError, instructions::perp::observe, phoeni
 
 /// An instruction that adds risk on another venue is shown the Phoenix account too, after the
 /// Jupiter accounts, so that a liquidation there locks the vault before anything new is opened.
-/// Returns true if it locked.
-pub fn sync_watched(vault: &mut Vault, now: i64, authority: &Pubkey, remaining: &[AccountInfo]) -> Result<bool> {
+/// The caller finds it by the count of Jupiter accounts as it stood before reconciling, which
+/// is what the sender could see. Returns true if it locked.
+pub fn sync_watched(vault: &mut Vault, now: i64, authority: &Pubkey, account: Option<&AccountInfo>) -> Result<bool> {
     if !vault.phoenix.registered() {
         return Ok(false);
     }
-    let account = remaining.get(vault.watched()).ok_or(BrakeError::MissingPositions)?;
+    let account = account.ok_or(BrakeError::MissingPositions)?;
     require_keys_eq!(account.key(), vault.phoenix.trader, BrakeError::MissingPositions);
     let trader = phoenix::read_trader(account, authority)?;
     Ok(vault.phoenix_sync(now, trader.as_ref().map(|t| &t.seen)))
@@ -85,7 +86,7 @@ pub struct PhoenixRegister<'info> {
 /// holds, so that step is not here and cannot be.
 pub fn handle_phoenix_register(ctx: Context<PhoenixRegister>) -> Result<()> {
     let a = ctx.accounts;
-    require!(a.vault.phoenix_idle() && a.vault.phoenix.held == 0, BrakeError::PhoenixInUse);
+    require!(a.vault.phoenix_clear(), BrakeError::PhoenixInUse);
     let authority = a.authority.key();
     let trader = phoenix::trader_address(&authority);
     require_keys_eq!(a.trader.key(), trader, BrakeError::WrongAccount);
@@ -107,6 +108,8 @@ pub fn handle_phoenix_register(ctx: Context<PhoenixRegister>) -> Result<()> {
     // who may act on it, and that nothing has been done with it.
     let found = phoenix::read_trader(&a.trader, &authority)?.ok_or(BrakeError::InvalidPhoenixAccount)?;
     require!(!found.seen.crowded && found.seen.positions.iter().all(|p| !p.open()), BrakeError::InvalidPhoenixAccount);
+    // Registering again wipes what the books carry, so it waits until the account holds nothing.
+    require!(!a.vault.phoenix.registered() || found.seen.collateral <= 0, BrakeError::PhoenixInUse);
 
     a.vault.phoenix = Phoenix { trader, token: a.phoenix_token.key(), ..Default::default() };
     Ok(())
@@ -404,9 +407,12 @@ pub struct PhoenixWithdraw<'info> {
     pub token_program: Interface<'info, TokenInterface>,
 }
 
-/// Brings money back to the vault's own token account and nowhere else. Never refused by a lock
-/// or a limit. When Phoenix cannot pay at once it queues the request and pays it later through a
-/// token account anyone can send to; that is refused here, which undoes the request.
+/// Brings money back to the vault's own token account and nowhere else. It reads no lock and no
+/// loss limit. The one rule it does read is the leverage cap, and only while a position is
+/// open: collateral may not be taken from under a position past the cap, and a position can
+/// always be closed first. When Phoenix cannot pay at once it queues the request and pays it
+/// later through a token account anyone can send to; that is refused here, which undoes the
+/// request.
 pub fn handle_phoenix_withdraw<'info>(ctx: Context<'info, PhoenixWithdraw<'info>>, amount: u64) -> Result<()> {
     let a = ctx.accounts;
     require!(a.vault.may_trade(&a.signer.key()), BrakeError::NotAuthorised);
@@ -468,6 +474,8 @@ pub fn handle_phoenix_withdraw<'info>(ctx: Context<'info, PhoenixWithdraw<'info>
         return Ok(());
     };
     a.vault.phoenix_booked(&before.seen, &after.seen, 0, paid, before.others == after.others);
+    // with nothing open this asks nothing
+    a.vault.check_phoenix_leverage(&after.seen)?;
     emit!(booked(&a.vault, after.seen.collateral));
     Ok(())
 }

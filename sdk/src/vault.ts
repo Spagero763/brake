@@ -6,7 +6,10 @@ import { DAY, MAX_BETS, MAX_PERPS, MAX_PHOENIX, PROGRAM_ID, USDC_MINT, WINDOW } 
 import idl from './idl/brake.json'
 
 const VAULT_DISCRIMINATOR = Buffer.from(idl.accounts.find((a) => a.name === 'Vault')!.discriminator)
-const VAULT_SIZE = 1039
+const VAULT_SIZE = 1055
+
+/** What `Phoenix.borne` reads after a write-off: nothing the account makes is counted until it has been emptied. */
+export const BORNE_UNKNOWN = (1n << 64n) - 1n
 
 export interface Rules {
   /** Most the vault may lose in any seven days, in token base units. */
@@ -66,12 +69,22 @@ export interface Phoenix {
   reserved: bigint
   /** What the program can account for of the collateral in the trader account. */
   book: bigint
-  /** Left in the account when it was last written off. Counted in `atRisk` until it is out. */
+  /**
+   * What a write-off found still in the account, up to what the vault had counted there.
+   * Counted in `atRisk` until it is out, and booked as lost once, in the losses of `heldDay`.
+   */
   held: bigint
   /** The positions as the program last left them, in order of asset. */
   positions: PhoenixPosition[]
   /** The account could not be read the last time the program looked. */
   blind: boolean
+  /** The day, in days since the epoch, whose losses carry what is `held`. */
+  heldDay: number
+  /**
+   * Losses the book could not hold, so that something else in the account bore them. A gain
+   * makes this good before any of it is the vault's. `BORNE_UNKNOWN` after a write-off.
+   */
+  borne: bigint
 }
 
 export interface Funded {
@@ -166,6 +179,8 @@ export function decodeVault(address: PublicKey, data: Buffer): Vault {
     held: r.u64(),
     positions: Array.from({ length: MAX_PHOENIX }, () => ({ asset: r.u64(), base: r.i64(), quote: r.i64(), funding: r.i64() })),
     blind: r.bool(),
+    heldDay: r.time(),
+    borne: r.u64(),
   }
   const funded: Funded = { shareBps: r.u16(), owed: r.u64(), banked: r.i64(), high: r.i64() }
   return {
@@ -232,6 +247,17 @@ export interface VaultView {
     winnings: bigint
     /** Left in an account that was written off. At risk until it is withdrawn. */
     held: bigint
+    /**
+     * Losses the book could not hold and something else in the account bore. While it is above
+     * zero the account takes no new risk: `phoenix_deposit` and orders that add risk are refused
+     * with `PhoenixOverdrawn` until a gain has made it good or the account has been emptied.
+     */
+    borne: bigint
+    /**
+     * False after a write-off, until the account has been emptied: what it makes meanwhile
+     * comes home as plain balance and is not counted.
+     */
+    counting: boolean
     positions: PhoenixPosition[]
   } | null
   /** The second key's share of banked Phoenix gains, and what it is owed now. */
@@ -253,7 +279,9 @@ export function viewVault(vault: Vault, now: number): VaultView {
   for (let step = 1; step <= Math.min(today - vault.day, WINDOW); step++) {
     losses[(((vault.day + step) % WINDOW) + WINDOW) % WINDOW] = 0n
   }
-  const lost = losses.reduce((sum, day) => sum + day, 0n)
+  // what a write-off left in Phoenix stays booked while it is there
+  const carried = today > vault.day && today - vault.phoenix.heldDay >= WINDOW ? vault.phoenix.held : 0n
+  const lost = losses.reduce((sum, day) => sum + day, carried)
   const used = lost + vault.atRisk
   const lockSeconds = Math.max(0, vault.lockedUntil - now)
 
@@ -272,6 +300,8 @@ export function viewVault(vault: Vault, now: number): VaultView {
           reserved: vault.phoenix.reserved,
           winnings: vault.phoenix.book - vault.phoenix.reserved,
           held: vault.phoenix.held,
+          borne: vault.phoenix.borne,
+          counting: vault.phoenix.borne !== BORNE_UNKNOWN,
           positions: vault.phoenix.positions.filter((p) => p.base !== 0n || p.quote !== 0n),
         },
     shareBps: vault.funded.shareBps,

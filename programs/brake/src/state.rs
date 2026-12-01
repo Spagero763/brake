@@ -77,14 +77,21 @@ pub struct Phoenix {
     /// in, less what it took out, plus what its own calls and the positions' funding changed.
     /// Anyone can add collateral to the account, and nothing above this is ever counted.
     pub book: u64,
-    /// What the account held when it was last written off and has not left it since. Whose it
-    /// is can no longer be told, so all of it stays in `at_risk` until it is out.
+    /// What a write-off found still in the account, up to what the vault had counted there, and
+    /// has not left it since. Whether it is the vault's can no longer be told, so it stays in
+    /// `at_risk` until it is out. Its loss is booked already, in the losses of `held_day`.
     pub held: u64,
     /// The positions as this program last left them.
     pub positions: [PhoenixPosition; MAX_PHOENIX],
     /// The account could not be read the last time this program looked. Calls may have gone
     /// out unread since, so nothing it shows when it can be read again is taken on trust.
     pub blind: bool,
+    /// The day whose losses carry what is `held`.
+    pub held_day: i64,
+    /// Losses the book could not hold, so that something else in the account bore them. What
+    /// the account makes afterwards goes to making this good before any of it is the vault's.
+    /// `BORNE_UNKNOWN` after a write-off, which cannot measure it.
+    pub borne: u64,
 }
 
 impl Phoenix {
@@ -306,6 +313,11 @@ impl Vault {
                 self.losses[index] = 0;
             }
             self.day = today;
+            // What a write-off left in Phoenix is booked once, and stays booked while it is there.
+            if self.phoenix.held > 0 && today - self.phoenix.held_day >= WINDOW as i64 {
+                self.book_loss(self.phoenix.held);
+                self.phoenix.held_day = today;
+            }
         }
     }
 
@@ -434,49 +446,75 @@ impl Vault {
         }
     }
 
-    /// Lets go of part of what is held: because it is gone, which is a loss, or because it came
-    /// home.
-    fn phoenix_let_go(&mut self, amount: u64, lost: bool) {
-        let amount = amount.min(self.phoenix.held);
-        if lost {
-            self.book_loss(amount);
-        }
-        self.phoenix.held -= amount;
-        self.at_risk = self.at_risk.saturating_sub(amount);
+    /// Idle, and nothing a write-off left is still there either.
+    pub fn phoenix_clear(&self) -> bool {
+        self.phoenix_idle() && self.phoenix.held == 0
     }
 
-    /// Moves the book by the account's own result. A loss the book cannot cover comes out of
-    /// what is held, before it comes out of anything a stranger put there.
+    /// What is held was booked lost when it was written off, and money is booked once. So
+    /// this adds nothing: it moves the booking of `amount` of it to today, to count for a
+    /// whole window from the day that money left or may have left.
+    fn phoenix_redate(&mut self, amount: u64) {
+        let from = self.phoenix.held_day.rem_euclid(WINDOW as i64) as usize;
+        self.losses[from] = self.losses[from].saturating_sub(amount);
+        self.book_loss(amount);
+    }
+
+    /// Moves the book by the account's own result. A loss the book cannot hold was borne by
+    /// whatever else is in the account. It is carried, and a later gain makes it good before
+    /// any of that gain is the vault's.
     fn phoenix_result(&mut self, result: i128) {
-        let book = self.phoenix.book as i128 + result;
-        self.phoenix.book = u64::try_from(book.max(0)).unwrap_or(u64::MAX);
-        if book < 0 {
-            self.phoenix_let_go(u64::try_from(-book).unwrap_or(u64::MAX), true);
+        if result >= 0 {
+            let gain = u64::try_from(result).unwrap_or(u64::MAX);
+            let repaid = gain.min(self.phoenix.borne);
+            if self.phoenix.borne != BORNE_UNKNOWN {
+                self.phoenix.borne -= repaid;
+            }
+            self.phoenix.book = self.phoenix.book.saturating_add(gain - repaid);
+            return;
         }
+        let loss = u64::try_from(-result).unwrap_or(u64::MAX);
+        let over = loss.saturating_sub(self.phoenix.book);
+        self.phoenix.book -= loss - over;
+        self.phoenix.borne = self.phoenix.borne.saturating_add(over);
     }
 
-    /// The book, and then what is held, can be no more than the account has.
+    /// The book, and then what is held, can be no more than the account has. What is held
+    /// gives way last, and only as far as the account can no longer hold it. Whether that part
+    /// came home or was lost, and when, cannot be told, so its booking is dated today.
     fn phoenix_fit(&mut self, seen: &PhoenixSeen) {
         let there = seen.collateral.max(0) as u64;
         self.phoenix.book = self.phoenix.book.min(there);
         self.phoenix_reckon();
-        self.phoenix_let_go(self.phoenix.held.saturating_sub(there - self.phoenix.book), true);
+        let out = self.phoenix.held.saturating_sub(there - self.phoenix.book);
+        self.phoenix_redate(out);
+        self.phoenix.held -= out;
+        self.at_risk = self.at_risk.saturating_sub(out);
+        // An empty account has nothing left in it that bore a loss or is owed one.
+        if there == 0 && !seen.crowded && seen.positions.iter().all(|p| !p.open()) {
+            self.phoenix.borne = 0;
+        }
     }
 
     /// Stops counting anything in the account, when what is left of the vault's in it cannot be
-    /// told. Everything counted there is booked as lost. Whatever the account still has is then
-    /// held at risk until it leaves: written off, it could otherwise sit out the window as
-    /// margin and be lost a second time.
+    /// told. What was reserved is booked as lost, once. As much of it, and of what was held
+    /// before, as the account still has is held at risk until it leaves. What was held before
+    /// may have gone and been replaced since, so its booking moves to today. How much of the
+    /// loss somebody else's collateral bore cannot be told either, so nothing the account makes
+    /// from here on is counted, and it takes no new risk, until it has been emptied.
     fn phoenix_write_off(&mut self, seen: Option<&PhoenixSeen>) {
-        let Phoenix { reserved, book, held, .. } = self.phoenix;
+        let Phoenix { reserved, held, .. } = self.phoenix;
+        self.phoenix.borne = BORNE_UNKNOWN;
+        self.phoenix_redate(held);
+        self.book_loss(reserved);
         let counted = reserved.saturating_add(held);
-        self.book_loss(counted);
         let left = match seen {
-            Some(seen) => seen.collateral.max(0) as u64,
-            None => held.saturating_add(book),
+            Some(seen) => counted.min(seen.collateral.max(0) as u64),
+            None => counted,
         };
         self.at_risk = self.at_risk.saturating_sub(counted).saturating_add(left);
         self.phoenix.held = left;
+        self.phoenix.held_day = self.day;
         self.phoenix.reserved = 0;
         self.phoenix.book = 0;
     }
@@ -536,41 +574,53 @@ impl Vault {
         self.at_risk = self.at_risk.saturating_add(sent);
         let mut counted = 0;
         if clean {
-            self.phoenix_result(after.collateral as i128 - before.collateral as i128 + paid as i128);
+            // what was sent is the vault's own from the start, and is no result of the account's
+            self.phoenix.book = self.phoenix.book.saturating_add(sent);
+            self.phoenix_result(after.collateral as i128 - before.collateral as i128 + paid as i128 - sent as i128);
             counted = paid.min(self.phoenix.book);
             let recovered = counted.min(self.phoenix.reserved);
             self.phoenix.reserved -= recovered;
             self.at_risk = self.at_risk.saturating_sub(recovered);
             self.phoenix.book -= counted;
-            self.phoenix_let_go(paid - counted, false);
-            self.phoenix_fit(after);
         } else {
             self.phoenix_write_off(Some(after));
         }
+        self.phoenix_fit(after);
         self.phoenix.positions = after.positions;
         self.bank(counted as i128 - sent as i128);
     }
 
-    /// Raising the share is instant. Lowering it takes from the second key, so it waits until
-    /// nothing of the vault's is in Phoenix: by then the share of every gain has accrued at the
-    /// old rate, and what has accrued cannot be touched.
+    /// Raising a share already in force is instant. Lowering it takes from the second key, so
+    /// it waits until nothing of the vault's is in Phoenix: by then the share of every gain has
+    /// accrued at the old rate, and what has accrued cannot be touched.
+    ///
+    /// A share coming into force starts the reckoning from nothing, and this is the only place
+    /// a reckoning starts. Whatever was in Phoenix at that moment would come home as a gain, so
+    /// nothing may be: no book, nothing reserved, nothing held, no position.
     pub fn change_share(&mut self, share_bps: u16) -> Result<()> {
         require!(share_bps <= SHARE_ONE, BrakeError::InvalidShare);
         require!(share_bps == 0 || self.trader != self.owner, BrakeError::InvalidShare);
-        require!(share_bps >= self.funded.share_bps || self.phoenix_idle(), BrakeError::ShareLocked);
+        let was = self.funded.share_bps;
+        require!(share_bps >= was || self.phoenix_idle(), BrakeError::ShareLocked);
+        if was == 0 && share_bps > 0 {
+            require!(self.phoenix_clear(), BrakeError::ShareLocked);
+            self.funded.banked = 0;
+            self.funded.high = 0;
+        }
         self.funded.share_bps = share_bps;
         Ok(())
     }
 
-    /// Instant while the key has no share. A key with a share has a claim on what its trading
-    /// brings home, so it is replaced only once the vault has nothing left in Phoenix, which
-    /// means every gain has been counted, and once it has been paid.
+    /// Instant while the key has no share: the new key has none either, and can be given one
+    /// only through `change_share`. A key with a share has a claim on what its trading brings
+    /// home, so it is replaced only once the vault has nothing left in Phoenix, which means
+    /// every gain has been counted, and once it has been paid.
     pub fn replace_trader(&mut self, trader: Pubkey) -> Result<()> {
         if trader == self.trader {
             return Ok(());
         }
         require!(self.funded.owed == 0, BrakeError::ShareOwed);
-        require!(self.funded.share_bps == 0 || self.phoenix_idle(), BrakeError::ShareLocked);
+        require!(self.funded.share_bps == 0 || self.phoenix_clear(), BrakeError::ShareLocked);
         self.trader = trader;
         self.funded = Funded::default();
         Ok(())
@@ -591,6 +641,11 @@ impl Vault {
     /// Winnings left in the account back whatever is opened next. So before risk is added there,
     /// everything in the book has to fit under the limit, and is then counted in full.
     pub fn phoenix_cover(&mut self) -> Result<()> {
+        // An account that lost more than the vault had in it is running on somebody else's
+        // collateral, and one that was written off may hold money of the vault's that no book
+        // counts. Nothing new rides on either: the loss is made good first, or the account is
+        // emptied, which starts the book afresh.
+        require!(self.phoenix.borne == 0, BrakeError::PhoenixOverdrawn);
         let extra = self.phoenix.book.saturating_sub(self.phoenix.reserved);
         require!(extra <= self.room(), BrakeError::PhoenixExcess);
         self.phoenix.reserved += extra;

@@ -2949,7 +2949,7 @@
     {
       "code": 6023,
       "name": "PhoenixInUse",
-      "msg": "the Phoenix account can only be set again while nothing of the vault's is in it"
+      "msg": "the Phoenix account can only be registered again once it is empty"
     },
     {
       "code": 6024,
@@ -2984,7 +2984,7 @@
     {
       "code": 6030,
       "name": "ShareLocked",
-      "msg": "the share cannot be lowered or the key replaced while the vault has anything in Phoenix"
+      "msg": "a share cannot be started or lowered, nor a key with a share replaced, while the vault has anything in Phoenix"
     },
     {
       "code": 6031,
@@ -2995,6 +2995,11 @@
       "code": 6032,
       "name": "ShareReserved",
       "msg": "this would take the vault below what it owes the second key"
+    },
+    {
+      "code": 6033,
+      "name": "PhoenixOverdrawn",
+      "msg": "the Phoenix account lost more than the vault had in it, or was written off; bring everything in it home before more is put at risk there"
     }
   ],
   "types": [
@@ -3252,8 +3257,9 @@
           {
             "name": "held",
             "docs": [
-              "What the account held when it was last written off and has not left it since. Whose it",
-              "is can no longer be told, so all of it stays in `at_risk` until it is out."
+              "What a write-off found still in the account, up to what the vault had counted there, and",
+              "has not left it since. Whether it is the vault's can no longer be told, so it stays in",
+              "`at_risk` until it is out. Its loss is booked already, in the losses of `held_day`."
             ],
             "type": "u64"
           },
@@ -3280,6 +3286,22 @@
               "out unread since, so nothing it shows when it can be read again is taken on trust."
             ],
             "type": "bool"
+          },
+          {
+            "name": "held_day",
+            "docs": [
+              "The day whose losses carry what is `held`."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "borne",
+            "docs": [
+              "Losses the book could not hold, so that something else in the account bore them. What",
+              "the account makes afterwards goes to making this good before any of it is the vault's.",
+              "`BORNE_UNKNOWN` after a write-off, which cannot measure it."
+            ],
+            "type": "u64"
           }
         ]
       }
