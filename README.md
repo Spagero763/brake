@@ -2,7 +2,7 @@
 
 Brake is a Solana program that holds a trader's USDC, places their trades on Jupiter Perps, on Phoenix perps and on the pm-AMM prediction market through accounts only the program can sign for, and refuses any trade that breaks three rules the owner set beforehand.
 
-It runs today against the real Jupiter Perps, Phoenix and pm-AMM binaries in tests, and against Jupiter Perps and the pm-AMM on a local chain. It is not on mainnet and it is not audited. What that leaves unproven is set out under [What is proven and what is not](#what-is-proven-and-what-is-not).
+It runs today against the real Jupiter Perps, Phoenix and pm-AMM binaries in tests, and against the same three on a local chain. It is not on mainnet and it is not audited. What that leaves unproven is set out under [What is proven and what is not](#what-is-proven-and-what-is-not).
 
 ## The three rules
 
@@ -208,7 +208,7 @@ The watched walk fails itself unless it saw more than 10,000 accepted trades, re
 
 The record these walks keep is the vault's own money, and two things about it are decided by what the chain can show. Inside one call the account's result is one figure. And between two looks a position's funding is one figure too: funding it receives first makes good what its funding took from other people's collateral in that stretch, and only the rest is the vault's.
 
-**An end-to-end run on a local chain.** `pnpm e2e` drives a fresh vault through the SDK against a local validator and the local keeper. It covers Jupiter Perps and the pm-AMM, not Phoenix. Recorded on the build before the Phoenix leg was added, trimmed:
+**An end-to-end run on a local chain.** `pnpm e2e` drives fresh vaults through the SDK against a local validator and the local keeper, in two walks: Jupiter Perps and the pm-AMM, then Phoenix and a funded account. The chain runs `target/deploy/brake.so`, the file the tests load. Recorded on the build with SHA-256 `6d760e3fd816e458d87d4f7e2720e1fbcdc04709acb2d15b50fc1c45c04d8033`, trimmed. The first walk:
 
 ```
 vault opened: may lose 100.00 USDC in any seven days, leverage up to 50x
@@ -216,20 +216,63 @@ long with 150 USDC of collateral: refused, OverLimit (6003): this would put more
 keeper filled the long
   vault: balance 280.00 | at risk 20.00 | lost 0.00 of 100.00 | room 80.00 | unlocked | request none | perps [20.00] | bets []
 long closed; what the round trip cost is booked as lost
-  vault: balance 299.82 | at risk 0.00 | lost 0.18 of 100.00 | room 99.82 | unlocked | request none | perps [] | bets []
+  vault: balance 299.80 | at risk 0.00 | lost 0.20 of 100.00 | room 99.80 | unlocked | request none | perps [] | bets []
 second long filled: $500 of SOL on 15 USDC
-SOL price moved down 5% to $66.71
+SOL price moved down 5% to $70.12
 long liquidated: its collateral is lost and the vault is locked
-  vault: balance 274.82 | at risk 10.00 | lost 15.18 of 100.00 | room 74.82 | locked 24.0h | request none | perps [] | bets [10.00]
+  vault: balance 274.80 | at risk 10.00 | lost 15.20 of 100.00 | room 74.80 | locked 24.0h | request none | perps [] | bets [10.00]
 new long while locked: refused, Locked (6005): the account is locked; closing is still allowed
 new bet while locked: refused, Locked (6005): the account is locked; closing is still allowed
 bet sold; getting out is never blocked by the lock
 ```
 
+The second, with SOL pinned at 150 dollars on the local Phoenix exchange:
+
+```
+vault opened with 1000 USDC: may lose 300.00 in any seven days, leverage up to 10x; Phoenix account registered
+deposit of 100 to Phoenix before activation: refused, PhoenixFrozen (6024): Phoenix has not activated the account, and only Phoenix can
+account activated by the local stand-in for the key Phoenix holds
+deposit of 301 to Phoenix: refused, OverLimit (6003): this would put more at risk than the weekly limit allows
+deposited 200 to Phoenix: it counts against the limit from the moment it moves
+bought 10 SOL, filled in the same transaction
+  vault: balance 800.00 | at risk 199.47 | lost 0.53 of 300.00 | room 100.00 | unlocked
+  phoenix: collateral 199.47 | book 199.47 | counted at risk 199.47 | position 10.00 SOL entered at 150.10 | active
+buy of 10 more SOL, which would be 15x, sent without a dry run: refused, OverLeverage (6004): leverage is above the cap
+the Phoenix account is byte for byte what it was
+sold the 10 SOL with a reduce-only order
+withdrew 196.95 from Phoenix: what the round trip cost is booked as lost
+  vault: balance 996.95 | at risk 0.00 | lost 3.05 of 300.00 | room 296.95 | unlocked
+deposited 100 and bought 6.5 SOL
+stranger liquidates the position at $150: refused, Phoenix liquidate_via_market_order (28929): position not liquidatable
+SOL at Phoenix set to $137.00: oracle, spline and the maker's orders
+stranger liquidated 5.20 of the 6.50 SOL; the program was not called, so its books do not know yet
+  vault: balance 896.95 | at risk 99.66 | lost 3.39 of 300.00 | room 196.95 | unlocked
+  phoenix: collateral 30.77 | book 99.66 | counted at risk 99.66 | position 1.30 SOL entered at 150.10 | active
+stranger called phoenix_sync: the 99.66 on the books is booked as lost, what is left stays counted at risk, and the vault is locked
+  vault: balance 896.95 | at risk 30.77 | lost 103.05 of 300.00 | room 166.18 | locked 24.0h
+deposit of 10 to Phoenix while locked: refused, Locked (6005): the account is locked; closing is still allowed
+buy of 1 SOL while locked: refused, Locked (6005): the account is locked; closing is still allowed
+sold the remaining 1.30 SOL, which the lock never blocks; what that cost the leftover is booked on top of the write-off
+  vault: balance 896.95 | at risk 13.55 | lost 120.27 of 300.00 | room 166.18 | locked 24.0h
+withdrew the 13.55 left in the written-off account: it is plain balance, not proceeds
+
+vault opened with 1000 USDC and the same rules; the second key trades Phoenix for 20% of what it brings home
+second key deposited 200 to Phoenix and bought 10 SOL
+SOL at Phoenix set to $160.00: oracle, spline and the maker's orders
+second key sold the 10 SOL: the gain is in Phoenix, and nothing is owed on it yet
+second key withdrew 296.92 to the vault: its share of the gain is now owed
+  second key: share 20% | brought home 96.92 | most so far 96.92 | owed 19.38
+second key withdraws 100 from the vault to itself: refused, NotAuthorised (6000): only the owner or the trader may do this
+owner withdraws the whole balance: refused, ShareReserved (6032): this would take the vault below what it owes the second key
+second key claimed its share: 19.38 USDC paid to its own account
+```
+
+The stranger in it is a fresh key with SOL for fees and nothing else: no account at Phoenix, no permission from it, no part in the vault. After the write-off the books show 120.27 lost where 89.50 really was: what is left in a written-off account is counted at risk again, and booked again when it is lost again. That errs against the trader and never the other way.
+
 ### Not proven
 
 - **Nothing runs on mainnet.** At the time of writing no account exists at the program id on mainnet or devnet. No Brake transaction has touched real money.
-- **The local chain is a copy with stand-ins.** Jupiter Perps is the mainnet binary with 32 bytes changed: the first of its hardcoded keeper keys, at offset 2,417,152, is replaced by a local key. Prices are written by hand through a 26 line stub loaded at the oracle program's address; the local keeper either mirrors the mainnet feeds every two seconds or holds a price it was told to. USDC is the mainnet mint account with the local key as its mint authority. The pool and custodies are a snapshot, frozen when fetched. Prediction markets are created, seeded and resolved by a local key. The pm-AMM and token metadata programs are unmodified dumps.
+- **The local chain is a copy with stand-ins.** Jupiter Perps is the mainnet binary with 32 bytes changed: the first of its hardcoded keeper keys, at offset 2,417,152, is replaced by a local key. Prices are written by hand through a 26 line stub loaded at the oracle program's address; the local keeper either mirrors the mainnet feeds every two seconds or holds a price it was told to. USDC is the mainnet mint account with the local key as its mint authority. The pool and custodies are a snapshot, frozen when fetched. Prediction markets are created, seeded and resolved by a local key. The pm-AMM and token metadata programs are unmodified dumps. So are Phoenix and Ember, and the exchange on them is the one the tests build, with the same stand-ins: the keeper sends the 61 setup instructions of Phoenix's published test file as transactions, signed by that file's test keys, with the local USDC named where the file makes its own mint. Its exchange authority, oracle, one maker and three markets are that file's keys and values. The keeper stamps the oracle's prices with the chain's time, keeps SOL there at the local SOL price or at one it was told, and requotes the maker around it. Activation is signed by a local key the exchange authority gave the onboarding permission. Nothing liquidates a Phoenix account or calls `phoenix_sync` unless asked. Funding was not seen on it: Phoenix charges funding on the chain's clock, 80 seconds with the perp price 2% over spot accrued none, and a validator's clock cannot be moved as the tests move theirs.
 - **Jupiter's keepers have never served this program.** That they serve program-owned accounts at all rests on other programs' transactions on mainnet. One example: in `4mEbeSWUe9rGNvbeJSs3WtEb8s6Ka8NRPiaAosgAR7ZkriuZBm97tSY8SZWC89UR8DdKDMZnpDhPrMcsZE76rfax` the vault program named above creates an increase request by cross-program call, and in `39aPcnvgTQD8TvGjuM2m62V3QjMVBcJT6QsYZKbt2brj5iKEY7DGYQX691ZadkPDYb9N4ZiPw8eRTcPT24kFzxsL`, three seconds later, Jupiter's keeper fills it. The keepers are off chain and closed. Nothing obliges them to serve a new program.
 - **The program depends on layouts Jupiter can change.** It reads Jupiter's position, custody and price accounts and the pm-AMM market account at fixed byte offsets, and builds its calls by hand from fixed discriminators (`jupiter.rs`, `pmamm.rs`). Jupiter Perps is closed source and upgradeable. If a layout moves, Brake reads the wrong bytes. It checks owners, discriminators and lengths, not meaning.
 - **Nothing is audited.** An adversarial review was run and its findings were fixed or accepted, as set out under [Review](#review). A review is not an audit, and the fix made after the third pass has not been reviewed. The Phoenix leg and the funded account were written after it and have been through no review at all.
@@ -298,7 +341,7 @@ The SDK, the keeper and the site were not reviewed.
 
 Linux or WSL. The scripts are bash and use `python3`, `curl`, `od`, `truncate`, `sha256sum` and GNU `date`.
 
-Pinned by the repo: Rust 1.89.0 (`rust-toolchain.toml`), `anchor-lang` and `anchor-spl` 1.2.2, LiteSVM 0.15.0, `Cargo.lock`, `pnpm-lock.yaml`, Node 20 or newer (20.19 for the site). Not pinned: the Solana and Anchor command line tools. It was built with Solana CLI 3.1.10, Anchor CLI 1.2.2 and pnpm 10.
+Pinned by the repo: Rust 1.89.0 (`rust-toolchain.toml`), `anchor-lang` and `anchor-spl` 1.2.2, LiteSVM 0.15.0, `Cargo.lock`, `pnpm-lock.yaml`, Node 20 or newer (20.19 for the site). Not pinned: the Solana and Anchor command line tools. It was built with Solana CLI 3.1.10, Anchor CLI 1.2.2 and pnpm 10. The local chain needs a newer validator than that CLI ships, as set out at `pnpm validator` below; the build and the tests do not.
 
 From a clean clone, in this order:
 
@@ -348,7 +391,9 @@ Prints 83 lines beginning `ok` and then `83 checks passed`.
 pnpm validator
 ```
 
-Leave it running. It builds the program and the price stub for the validator (slow the first time), writes the copy of Jupiter Perps that answers to a local keeper key, and stops with a message if the keeper key is not where it expects in `perps.so`. It prints a notice headed `Brake local chain. This is a copy for development, not mainnet.` that lists every stand-in, then the RPC address, `http://127.0.0.1:8799`.
+Leave it running. It needs `solana-test-validator` from Agave 4.4.2, the release it was run on. Anchor builds Brake as SBPF v3 and the Phoenix engine on mainnet is SBPF v3 too; the test validator of release 3.1.10 loads such a program and then answers every call to it `Program is not deployed`, and Phoenix is closed source, so it cannot be rebuilt in the older format. The newer validator does not have to replace the installed tools: unpack the Linux release archive of Agave v4.4.2 into `~/agave-4.4.2` and the script finds `~/agave-4.4.2/solana-release/bin/solana-test-validator` by itself. `BRAKE_VALIDATOR` names another path. Failing both it takes the one on the `PATH`, and it stops with one line if what it found is older than release 4.
+
+It runs `anchor build --ignore-keys --no-idl`, which finds nothing to do after `pnpm build:program`, and loads `target/deploy/brake.so`, the file the tests load. It builds the price stub (slow the first time), writes the copy of Jupiter Perps that answers to a local keeper key, and stops with a message if the keeper key is not where it expects in `perps.so`. It prints a notice headed `Brake local chain. This is a copy for development, not mainnet.` that lists every stand-in, then the RPC address, `http://127.0.0.1:8799`, and the validator it is using.
 
 ```sh
 pnpm keeper
@@ -356,11 +401,13 @@ pnpm keeper
 
 In a second terminal, and leave it running. It prints `local keeper <key> on http://127.0.0.1:8799` and a control endpoint at `http://127.0.0.1:8787`. Every two seconds it publishes prices, fills or hands back pending requests, tries to liquidate every open position (Jupiter decides; a healthy one is refused) and calls `settle` when something changed. It reads mainnet prices and sends nothing there. It refuses to start against anything but a local RPC.
 
+On a chain that has no Phoenix exchange yet it builds one first, which takes about half a minute, and only then opens the control endpoint. After that every tick also publishes the Phoenix oracle's prices and moves the maker's orders when SOL has moved. It does nothing to a vault's Phoenix account unless told to.
+
 ```sh
 pnpm e2e
 ```
 
-In a third terminal. Prints the run excerpted above, ending `SOL price follows mainnet again`. It waits on the keeper several times, so allow about a minute; any single wait gives up after 90 seconds. It moves the local SOL price down 5% and back.
+In a third terminal. Prints the two walks excerpted above, the first ending `SOL price follows mainnet again` and the second `SOL at Phoenix follows the local SOL price again`. The first waits on the keeper several times, and any single wait gives up after 90 seconds; the second waits on nobody, since a Phoenix order fills in its own transaction. Allow about a minute for both. They move the local SOL price down 5% and back, and pin SOL at Phoenix at 150, 137 and 160 dollars before letting it follow again.
 
 ```sh
 pnpm dev
@@ -368,7 +415,7 @@ pnpm dev
 
 Serves the site at `http://localhost:5199`. With the validator and keeper running, the account page works against the local chain: make a burner key in the browser, take test SOL and USDC from the keeper's faucet, open a vault and trade. The replay page needs neither.
 
-`pnpm local` talks to the running keeper: `status`, `price`, `price set <usd>`, `price shock <percent>`, `price live`, `faucet <wallet> [sol] [usdc]`, `markets`, `markets seed`, `markets resolve <market> <yes|no>`.
+`pnpm local` talks to the running keeper: `status`, `price`, `price set <usd>`, `price shock <percent>`, `price live`, `faucet <wallet> [sol] [usdc]`, `markets`, `markets seed`, `markets resolve <market> <yes|no>`. For the local Phoenix exchange: `phoenix` (its accounts, price and quotes), `phoenix price set <usd>`, `phoenix price shock <percent>`, `phoenix price mirror`, `phoenix premium <percent>` (the perp price over spot, which is the price Phoenix values positions at, so leave it at 0 unless funding is the point), `phoenix quotes <spread> <lots>` (the maker's orders), and four that take a vault's address: `phoenix activate`, `phoenix liquidate`, `phoenix funding` (a stranger's touch that makes Phoenix settle the account's funding) and `phoenix sync`. The faucet's USDC is the token the local exchange wraps.
 
 ## The replay
 
@@ -412,7 +459,8 @@ programs/brake/tests/   jupiter.rs, phoenix.rs, predict.rs and review.rs (LiteSV
                         common/ (harness), fixtures/
 sdk/                    TypeScript client: instruction builders, account decoders,
                         the replay engine and its checks
-keeper/                 the local stand-in keeper, its control endpoint and CLI, the e2e script
+keeper/                 the local stand-in keeper, the Phoenix exchange it builds, its control
+                        endpoint and CLI, the two e2e scripts
 local/price-stub/       the program loaded at the oracle address on the local chain
 scripts/                fixture fetchers and the local validator
 app/                    the site: landing, account, replay (Vite, React)
