@@ -1,26 +1,26 @@
 {
   "repository": "https://github.com/Spagero763/brake",
   "program": {
-    "command": "cargo test --no-fail-fast -j 2 -- --nocapture",
-    "at": "2026-12-01T18:02:40.094Z",
-    "commit": "b1a993a",
-    "commitAssumed": true,
-    "uncommitted": false,
-    "build": "6d760e3fd816e458d87d4f7e2720e1fbcdc04709acb2d15b50fc1c45c04d8033"
+    "command": "cargo test -p brake -j 2 --no-fail-fast --test <file> -- --nocapture, for accounting, jupiter, phoenix, predict, review, review_phoenix and unmet in turn",
+    "at": "2026-12-01T22:41:05.082Z",
+    "commit": "7ebcdf6",
+    "commitAssumed": false,
+    "uncommitted": true,
+    "build": "33b60a42444631265e7e156fcebe90d9bdc119400273d7d433e808b5b66f6ad0"
   },
   "engine": {
     "command": "pnpm test:replay",
-    "at": "2026-12-01T18:03:27.888Z",
-    "commit": "b1a993a",
+    "at": "2026-12-01T22:41:47.136Z",
+    "commit": "7ebcdf6",
     "commitAssumed": false,
-    "uncommitted": false,
+    "uncommitted": true,
     "build": null
   },
   "suites": [
     {
       "file": "programs/brake/tests/accounting.rs",
       "kind": "program",
-      "passed": 41,
+      "passed": 46,
       "failed": 0,
       "ignored": 0,
       "failures": []
@@ -53,6 +53,14 @@
       "file": "programs/brake/tests/review.rs",
       "kind": "program",
       "passed": 18,
+      "failed": 0,
+      "ignored": 0,
+      "failures": []
+    },
+    {
+      "file": "programs/brake/tests/review_phoenix.rs",
+      "kind": "program",
+      "passed": 12,
       "failed": 0,
       "ignored": 0,
       "failures": []
