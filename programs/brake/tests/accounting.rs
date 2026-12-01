@@ -59,6 +59,7 @@ struct World {
     last_wipeout_seen: i64,
     accepted: u64,
     refused: u64,
+    desk: Desk,
 }
 
 fn position(slot: usize) -> Pubkey {
@@ -88,6 +89,8 @@ impl World {
             pending: Pending::default(),
             perps: [Perp::default(); MAX_PERPS],
             bets: [Bet::default(); MAX_BETS],
+            phoenix: Phoenix::default(),
+            funded: Funded::default(),
         };
         World {
             vault,
@@ -108,6 +111,7 @@ impl World {
             last_wipeout_seen: i64::MIN,
             accepted: 0,
             refused: 0,
+            desk: Desk::default(),
         }
     }
 
@@ -131,7 +135,7 @@ impl World {
     }
 
     fn open(&mut self, slot: usize, amount: u64) {
-        if self.reconcile() {
+        if self.reconcile_all() {
             return;
         }
         // a slot can only be reused for the position it already tracks
@@ -142,8 +146,8 @@ impl World {
             self.refused += 1;
             return;
         }
-        // the transfer to Jupiter would fail
-        if amount > self.balance {
+        // the transfer to Jupiter would fail, or would take what the second key is owed
+        if amount > self.balance || self.vault.keeps_owed(self.balance - amount).is_err() {
             return;
         }
         self.balance -= amount;
@@ -251,7 +255,7 @@ impl World {
     }
 
     fn bet(&mut self, id: usize, amount: u64) {
-        if self.reconcile() {
+        if self.reconcile_all() {
             return;
         }
         if self.vault.check_open(self.now, amount).is_err() {
@@ -259,7 +263,7 @@ impl World {
             return;
         }
         let Some(slot) = self.vault.bet_of(&market(id)).or(self.vault.free_bet()) else { return };
-        if amount > self.balance {
+        if amount > self.balance || self.vault.keeps_owed(self.balance - amount).is_err() {
             return;
         }
         // one token per unit staked is as good a price as any for the books
@@ -330,7 +334,10 @@ impl World {
     }
 
     fn withdraw(&mut self, amount: u64) {
-        self.moved(self.balance - amount.min(self.balance));
+        let left = self.balance - amount.min(self.balance);
+        if self.vault.keeps_owed(left).is_ok() {
+            self.moved(left);
+        }
     }
 
     /// Anyone can send tokens straight to the vault's token account.
@@ -370,7 +377,8 @@ impl World {
     fn check(&self) {
         let perps: u64 = self.vault.perps.iter().map(|p| p.cost).sum();
         let bets: u64 = self.vault.bets.iter().map(|b| b.cost).sum();
-        assert_eq!(self.vault.at_risk, perps + bets, "at risk drifted from the slots");
+        let phoenix = self.vault.phoenix.reserved + self.vault.phoenix.held;
+        assert_eq!(self.vault.at_risk, perps + bets + phoenix, "at risk drifted from the slots");
         for (id, (_, _, held)) in self.staked.iter().enumerate() {
             let tracked = self.vault.bet_of(&market(id)).map(|slot| self.vault.bets[slot].yes).unwrap_or(0);
             assert_eq!(tracked, *held, "market {id}: tokens tracked and tokens held differ");
@@ -897,4 +905,846 @@ fn a_write_off_books_the_stake_and_frees_the_slot() {
     assert_eq!(world.vault.lost(), 40_000_000);
     assert_eq!(world.vault.at_risk, 0);
     assert_eq!(world.vault.free_bet(), Some(0));
+}
+
+/// Markets the walk trades at Phoenix. Their asset ids are 0, 1 and 2.
+const MARKETS: usize = 3;
+/// Phoenix's taker fee, in hundred-thousandths of what is traded.
+const TAKER_FEE: u64 = 35;
+const WITHDRAWAL_FEE: u64 = 500_000;
+
+#[derive(Clone, Copy, Default)]
+struct Position {
+    base: i64,
+    /// What it cost to enter.
+    cost: u64,
+    /// Funding settled so far, which the exchange shows on the position.
+    funding: i64,
+    /// Funding accrued and not yet settled. Nothing in the account shows it.
+    accrued: i64,
+}
+
+/// The vault's trader account at Phoenix as the exchange really holds it, and the walk's own
+/// record of what happened there. The program only ever sees what `shown` gives it.
+#[derive(Clone, Default)]
+struct Desk {
+    registered: bool,
+    unreadable: bool,
+    /// The vault's own money in the account. Losses take it first, and nobody else's restores it.
+    own: u64,
+    /// What anyone else transferred in.
+    foreign: u64,
+    /// Moves whenever collateral of another kind is added or changed.
+    others: u64,
+    positions: [Position; MARKETS],
+    /// Of `own`, what was moved in or staked again, and is neither back nor lost.
+    basis: u64,
+    /// What was really lost in the account, ever, and what the program booked for it.
+    lost: u64,
+    booked: u64,
+    /// What really came home less what was sent, and the most that has been.
+    banked: i128,
+    high: i128,
+    /// Paid to the second key, ever, and what it should have accrued by the program's own mark.
+    claimed: u64,
+    accrued: u64,
+    liquidations: u64,
+    top_ups: u64,
+    exact: bool,
+    /// Somebody calls `phoenix_sync` after every transfer into the account.
+    watched: bool,
+    /// Funding lost and funding received, both settled by somebody else's transaction, since
+    /// the program last looked. Phoenix keeps one running total on the position, so a loss that
+    /// was made good before the program looked again leaves it nothing to see.
+    dipped: u64,
+    dipped_at: i64,
+    regained: u64,
+    /// All that has been hidden from the program that way.
+    unseen: u64,
+}
+
+struct Saved {
+    vault: Vault,
+    desk: Desk,
+    balance: u64,
+    losses: usize,
+    hidden: usize,
+    last_wipeout_seen: i64,
+}
+
+impl World {
+    /// The owner registers the account. Somebody may have registered it first and put collateral in.
+    fn register(&mut self, preloaded: u64) {
+        self.desk.registered = true;
+        self.desk.foreign = preloaded;
+        self.vault.phoenix = Phoenix {
+            trader: Pubkey::new_from_array([201; 32]),
+            token: Pubkey::new_from_array([202; 32]),
+            ..Default::default()
+        };
+    }
+
+    fn save(&self) -> Saved {
+        Saved {
+            vault: self.vault.clone(),
+            desk: self.desk.clone(),
+            balance: self.balance,
+            losses: self.losses.len(),
+            hidden: self.hidden.len(),
+            last_wipeout_seen: self.last_wipeout_seen,
+        }
+    }
+
+    /// A refused instruction leaves nothing behind.
+    fn restore(&mut self, saved: Saved) {
+        self.vault = saved.vault;
+        self.desk = saved.desk;
+        self.balance = saved.balance;
+        self.losses.truncate(saved.losses);
+        self.hidden.truncate(saved.hidden);
+        self.last_wipeout_seen = saved.last_wipeout_seen;
+    }
+
+    /// The program has just read the account, which ends the stretch in which a funding loss
+    /// could be made good unseen. What it missed is at most the lesser of the loss and of what
+    /// came in after it. An account it wrote off instead was booked in full.
+    fn looked(&mut self, wrote_off: bool) {
+        let seen_whole = wrote_off || self.desk.unreadable;
+        let unseen = if seen_whole { 0 } else { self.desk.dipped.min(self.desk.regained) };
+        // what this stretch left unbooked is no more than the loss in it and no more than the
+        // funding that came in after it, and nothing at all if no funding came in after it
+        let short = self.desk.lost.saturating_sub(self.desk.booked + self.desk.unseen);
+        assert!(short <= unseen, "{short} went unbooked in a stretch that could hide {unseen}");
+        if unseen > 0 {
+            self.hidden.push((self.desk.dipped_at, unseen));
+            self.desk.unseen += unseen;
+        }
+        self.desk.dipped = 0;
+        self.desk.regained = 0;
+    }
+
+    fn shown(&self) -> Option<PhoenixSeen> {
+        if self.desk.unreadable {
+            return None;
+        }
+        let mut seen = PhoenixSeen {
+            collateral: (self.desk.own + self.desk.foreign) as i64,
+            flags: 0b111110,
+            ..Default::default()
+        };
+        let open = self.desk.positions.iter().enumerate().filter(|(_, p)| p.base != 0);
+        for (slot, (asset, held)) in seen.positions.iter_mut().zip(open) {
+            *slot = PhoenixPosition {
+                asset: asset as u64,
+                base: held.base,
+                quote: -(held.cost as i64) * held.base.signum(),
+                funding: held.funding,
+            };
+        }
+        Some(seen)
+    }
+
+    fn flat(&self) -> bool {
+        self.desk.positions.iter().all(|p| p.base == 0)
+    }
+
+    /// One figure for everything that happened to the collateral at once, as the account shows
+    /// it. The vault's own money takes a loss before anybody else's does.
+    fn desk_result(&mut self, result: i128) {
+        if result >= 0 {
+            self.desk.own += result as u64;
+            return;
+        }
+        let lost = result.unsigned_abs() as u64;
+        let own = lost.min(self.desk.own);
+        self.desk.own -= own;
+        self.desk.foreign -= (lost - own).min(self.desk.foreign);
+    }
+
+    /// Funding is settled whenever anything touches the account. Returns what it comes to.
+    fn funding_due(&mut self) -> i128 {
+        let mut due = 0;
+        for position in self.desk.positions.iter_mut() {
+            let accrued = std::mem::take(&mut position.accrued);
+            position.funding += accrued;
+            due += accrued as i128;
+        }
+        due
+    }
+
+    /// The real record: whatever of the vault's own money has fallen below what it staked is lost.
+    fn true_up(&mut self) {
+        let lost = self.desk.basis.saturating_sub(self.desk.own);
+        if lost > 0 {
+            self.losses.push((self.now, lost));
+            self.desk.lost += lost;
+            self.desk.basis -= lost;
+        }
+    }
+
+    /// Runs one of the program's own Phoenix bookings and notes what it booked, locked and accrued.
+    fn booking<T>(&mut self, call: impl FnOnce(&mut Vault) -> T) -> T {
+        self.vault.refresh(self.now);
+        let (lost, locked) = (self.vault.lost(), self.vault.locked_until);
+        let (high, share) = (self.vault.funded.high, self.vault.funded.share_bps);
+        let out = call(&mut self.vault);
+        self.desk.booked += self.vault.lost() - lost;
+        if self.vault.locked_until > locked {
+            self.last_wipeout_seen = self.now;
+        }
+        let rise = (self.vault.funded.high - high) as u128;
+        self.desk.accrued += (rise * share as u128 / SHARE_ONE as u128) as u64;
+        out
+    }
+
+    /// What must hold whenever the program has just looked at the account.
+    fn after_booking(&self) {
+        let (phoenix, desk) = (&self.vault.phoenix, &self.desk);
+        assert!(
+            desk.booked >= desk.lost,
+            "booked {} of {} really lost at Phoenix, of which {} was made good before it looked",
+            desk.booked,
+            desk.lost,
+            desk.unseen
+        );
+        assert!(phoenix.book <= desk.own, "the book says {} and the vault has {} there", phoenix.book, desk.own);
+        if desk.exact {
+            assert_eq!(desk.unseen, 0);
+            assert_eq!(phoenix.book, desk.own, "the book drifted with nobody else in the account");
+            assert_eq!(phoenix.reserved, desk.basis, "what is reserved drifted from what is really staked");
+            assert_eq!(desk.booked, desk.lost, "booked and real loss differ with nobody else in the account");
+            assert_eq!(phoenix.held, 0);
+        }
+    }
+
+    /// As `phoenix_sync` and the first lines of every instruction that adds risk do it.
+    fn phoenix_sync(&mut self) -> bool {
+        if !self.desk.registered {
+            return false;
+        }
+        let (now, shown) = (self.now, self.shown());
+        let locked = self.booking(|vault| vault.phoenix_sync(now, shown.as_ref()));
+        self.looked(locked);
+        self.after_booking();
+        locked
+    }
+
+    /// An instruction that adds risk looks at every venue first, and stops if it learned of a lock.
+    fn reconcile_all(&mut self) -> bool {
+        let learned = self.reconcile();
+        let locked = self.phoenix_sync();
+        learned || locked
+    }
+
+    /// Risk was added with the vault's say, so everything of its own in the account is staked.
+    /// `at_risk` is what was counted at risk before the instruction booked anything.
+    fn risk_added(&mut self, at_risk: u64) {
+        self.true_up();
+        self.desk.basis = self.desk.basis.max(self.desk.own);
+        self.after_booking();
+        self.accepted += 1;
+        assert!(
+            self.vault.at_risk <= at_risk || self.vault.lost() + self.vault.at_risk <= self.vault.rules.weekly_loss,
+            "more was put at risk at Phoenix than the limit had room for"
+        );
+        assert!(
+            self.now >= self.last_wipeout_seen.saturating_add(WIPEOUT_LOCK),
+            "risk was added at Phoenix inside the lock"
+        );
+        assert_eq!(self.vault.pending.kind, PENDING_NONE, "risk was added at Phoenix over a pending request");
+    }
+
+    fn phoenix_deposit(&mut self, amount: u64, rng: &mut Rng) {
+        if !self.desk.registered {
+            return;
+        }
+        let saved = self.save();
+        if self.reconcile_all() {
+            return;
+        }
+        let refused = self.desk.unreadable || self.vault.check_open(self.now, amount).is_err();
+        if refused || amount > self.balance || self.vault.keeps_owed(self.balance - amount).is_err() {
+            self.restore(saved);
+            self.refused += u64::from(refused);
+            return;
+        }
+        let (before, at_risk) = (self.shown().unwrap(), self.vault.at_risk);
+        self.moved(self.balance - amount);
+        self.desk.own += amount;
+        self.desk.basis += amount;
+        self.desk.banked -= amount as i128;
+        if rng.chance(50) {
+            let due = self.funding_due();
+            self.desk_result(due);
+        }
+        let after = self.shown().unwrap();
+        self.booking(|vault| vault.phoenix_booked(&before, &after, amount, 0, true));
+        if self.vault.phoenix_cover().is_err() {
+            self.restore(saved);
+            self.refused += 1;
+            return;
+        }
+        self.risk_added(at_risk);
+    }
+
+    /// The exchange fills an order in one market. Returns false if collateral of another kind
+    /// moved in the same call.
+    fn fill(&mut self, market: usize, rng: &mut Rng, reduce: bool) -> bool {
+        let mut result = self.funding_due();
+        let held = self.desk.positions[market];
+        let limit = self.vault.rules.weekly_loss;
+        if held.base != 0 && (reduce || rng.chance(10)) {
+            let lots = held.base.unsigned_abs();
+            let part = if reduce && rng.chance(50) { 1 + rng.below(lots) } else { lots };
+            let cost = (held.cost as u128 * part as u128 / lots as u128) as u64;
+            let position = &mut self.desk.positions[market];
+            position.base -= held.base.signum() * part as i64;
+            position.cost -= cost;
+            if position.base == 0 {
+                *position = Position::default();
+            }
+            // the price has moved up to three tenths either way since entry
+            let swing = rng.below(cost * 3 / 10 + 1) as i128;
+            result += if rng.chance(45) { swing } else { -swing };
+            result -= (cost * TAKER_FEE / 100_000) as i128;
+        }
+        if !reduce {
+            // an order that is not reduce-only may have just closed the other side, and opens now
+            let held = self.desk.positions[market];
+            let side = match held.base.signum() {
+                0 if rng.chance(50) => 1,
+                0 => -1,
+                side => side,
+            };
+            let cost = 1 + rng.below(self.desk.own.max(limit / 100) * 25);
+            let position = &mut self.desk.positions[market];
+            position.base += side * (1 + rng.below(1_000) as i64);
+            position.cost += cost;
+            result -= (cost * TAKER_FEE / 100_000) as i128;
+        }
+        self.desk_result(result);
+        if self.desk.others > 0 && rng.chance(2) {
+            // the exchange turns collateral of another kind into this one while it is at it
+            self.desk.others += 1;
+            self.desk.foreign += 1 + rng.below(limit);
+            return false;
+        }
+        true
+    }
+
+    fn phoenix_add(&mut self, market: usize, rng: &mut Rng) {
+        if !self.desk.registered {
+            return;
+        }
+        let saved = self.save();
+        if self.reconcile_all() {
+            return;
+        }
+        if self.desk.unreadable || self.vault.check_open(self.now, 0).is_err() {
+            self.restore(saved);
+            self.refused += 1;
+            return;
+        }
+        let (before, at_risk) = (self.shown().unwrap(), self.vault.at_risk);
+        let clean = self.fill(market, rng, false);
+        let after = self.shown().unwrap();
+        self.booking(|vault| vault.phoenix_booked(&before, &after, 0, 0, clean));
+        if !clean || self.vault.phoenix_cover().is_err() || self.vault.check_phoenix_leverage(&after).is_err() {
+            self.restore(saved);
+            self.refused += 1;
+            return;
+        }
+        self.risk_added(at_risk);
+    }
+
+    /// A way out. It reads no lock and no limit, and nothing here may refuse it.
+    fn phoenix_reduce(&mut self, market: usize, rng: &mut Rng) {
+        if !self.desk.registered {
+            return;
+        }
+        let (now, before) = (self.now, self.shown());
+        let locked = self.booking(|vault| vault.phoenix_sync(now, before.as_ref()));
+        self.looked(locked);
+        let clean = self.fill(market, rng, true);
+        match (before, self.shown()) {
+            (Some(before), Some(after)) => {
+                assert!(before.reduced_to(&after), "a reduce-only fill grew a position");
+                self.booking(|vault| vault.phoenix_booked(&before, &after, 0, 0, clean));
+            }
+            _ => {
+                self.booking(|vault| vault.phoenix_sync(now, None));
+            }
+        }
+        self.true_up();
+        self.after_booking();
+    }
+
+    /// Phoenix to the vault. Refused only by the exchange, or when the exchange would queue it.
+    fn phoenix_withdraw(&mut self, amount: u64, rng: &mut Rng) {
+        if !self.desk.registered || amount == 0 {
+            return;
+        }
+        let saved = self.save();
+        let (now, before) = (self.now, self.shown());
+        let locked = self.booking(|vault| vault.phoenix_sync(now, before.as_ref()));
+        self.looked(locked);
+        let fee = if rng.chance(30) { WITHDRAWAL_FEE } else { 0 };
+        let result = self.funding_due() - fee as i128;
+        self.desk_result(result);
+        if amount > self.desk.own + self.desk.foreign || rng.chance(10) {
+            self.restore(saved);
+            return;
+        }
+        let own = amount.min(self.desk.own);
+        self.desk.own -= own;
+        self.desk.foreign -= amount - own;
+        self.moved(self.balance + amount);
+        let owed = self.vault.funded.owed;
+        match (before, self.shown()) {
+            (Some(before), Some(after)) => {
+                self.booking(|vault| vault.phoenix_booked(&before, &after, 0, amount, true));
+            }
+            _ => {
+                self.booking(|vault| vault.phoenix_sync(now, None));
+            }
+        }
+        assert!(self.vault.funded.owed - owed <= amount, "a share accrued on more than came home");
+
+        self.desk.basis -= own.min(self.desk.basis);
+        self.desk.banked += own as i128;
+        self.desk.high = self.desk.high.max(self.desk.banked);
+        self.true_up();
+        self.after_booking();
+    }
+
+    /// Any Phoenix trader can move collateral into the account, which also settles its funding.
+    fn stranger_transfers(&mut self, amount: u64) {
+        if !self.desk.registered {
+            return;
+        }
+        self.desk.foreign += amount;
+        self.desk.top_ups += 1;
+        let (due, lost) = (self.funding_due(), self.desk.lost);
+        self.desk_result(due);
+        self.true_up();
+        let dip = self.desk.lost - lost;
+        if dip > 0 {
+            if self.desk.dipped == 0 {
+                self.desk.dipped_at = self.now;
+            }
+            self.desk.dipped += dip;
+        } else if due > 0 && self.desk.dipped > 0 {
+            self.desk.regained += due as u64;
+        }
+        if self.desk.watched {
+            self.phoenix_sync();
+        }
+    }
+
+    fn funding_accrues(&mut self, rng: &mut Rng) {
+        for position in self.desk.positions.iter_mut().filter(|p| p.base != 0) {
+            let amount = rng.below(position.cost / 50 + 1) as i64;
+            position.accrued += if rng.chance(60) { -amount } else { amount };
+        }
+    }
+
+    /// Funding goes one way and then the other, each time settled by a stranger's transfer, with
+    /// no call of the program in between. Phoenix shows only the total.
+    fn funding_swings(&mut self, rng: &mut Rng) {
+        for sign in [-1, 1] {
+            for position in self.desk.positions.iter_mut().filter(|p| p.base != 0) {
+                position.accrued += sign * rng.below(position.cost / 50 + 1) as i64;
+            }
+            self.stranger_transfers(1);
+        }
+    }
+
+    /// Somebody else closes all or part of a position: a liquidator, the backstop, or the
+    /// exchange matching it against another trader, which can even be at a profit.
+    fn phoenix_liquidated(&mut self, rng: &mut Rng) {
+        let first = rng.below(MARKETS as u64) as usize;
+        let open = (0..MARKETS).map(|i| (i + first) % MARKETS).find(|m| self.desk.positions[*m].base != 0);
+        let Some(market) = open else { return };
+        let mut result = self.funding_due();
+        let position = &mut self.desk.positions[market];
+        let lots = position.base.unsigned_abs();
+        let part = if rng.chance(60) { lots } else { 1 + rng.below(lots) };
+        position.cost -= (position.cost as u128 * part as u128 / lots as u128) as u64;
+        position.base -= position.base.signum() * part as i64;
+        if position.base == 0 {
+            *position = Position::default();
+        }
+        if rng.chance(85) {
+            let all = self.desk.own + self.desk.foreign;
+            result -= if rng.chance(50) { all } else { rng.below(all + 1) } as i128;
+        } else {
+            result += rng.below(self.vault.rules.weekly_loss) as i128;
+        }
+        self.desk_result(result);
+        self.desk.liquidations += 1;
+        self.true_up();
+    }
+
+    fn claim(&mut self) {
+        let owed = self.vault.funded.owed;
+        if owed == 0 {
+            return;
+        }
+        self.moved(self.balance - owed);
+        self.vault.funded.owed = 0;
+        self.desk.claimed += owed;
+    }
+
+    /// Nothing the second key could still bank is in the account.
+    fn nothing_to_bank(&self) -> bool {
+        self.vault.phoenix.book == 0 && self.flat()
+    }
+
+    fn ask_share(&mut self, share_bps: u16) {
+        let was = self.vault.funded.share_bps;
+        if self.vault.change_share(share_bps).is_ok() && share_bps < was {
+            assert!(self.nothing_to_bank(), "the share was lowered over gains not yet banked");
+        }
+    }
+
+    fn replace_key(&mut self, key: u8) {
+        let (was, funded) = (self.vault.trader, self.vault.funded);
+        let key = Pubkey::new_from_array([key; 32]);
+        if self.vault.replace_trader(key).is_ok() && key != was {
+            assert_eq!(funded.owed, 0, "the key was replaced while it was owed");
+            assert!(funded.share_bps == 0 || self.nothing_to_bank(), "the key was replaced over gains not yet banked");
+            self.desk.banked = 0;
+            self.desk.high = 0;
+        }
+    }
+
+    fn check_phoenix(&self) {
+        let (phoenix, funded, desk) = (&self.vault.phoenix, &self.vault.funded, &self.desk);
+        assert!(phoenix.reserved <= phoenix.book, "more is reserved than the book holds");
+        assert!(
+            desk.basis <= phoenix.reserved + phoenix.held,
+            "{} is really staked at Phoenix and {} is counted at risk",
+            desk.basis,
+            phoenix.reserved + phoenix.held
+        );
+        assert!(
+            desk.lost + desk.basis <= desk.booked + phoenix.reserved + phoenix.held,
+            "{} really lost and {} staked at Phoenix, against {} booked and {} at risk",
+            desk.lost,
+            desk.basis,
+            desk.booked,
+            phoenix.reserved + phoenix.held
+        );
+        assert!(self.balance >= funded.owed, "the vault holds less than it owes the second key");
+        assert_eq!(funded.owed + desk.claimed, desk.accrued, "the share accrued is not the share of the mark's rises");
+        assert!(funded.banked as i128 <= desk.banked, "more was counted home than really came");
+        assert!(funded.high as i128 <= desk.high, "the mark ran ahead of what really came home");
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Company {
+    /// Nobody but the program touches the account.
+    Alone,
+    /// Strangers, liquidators and a funder with second thoughts act at any step.
+    Everyone,
+    /// The same, and somebody calls `phoenix_sync` after every transfer into the account, so
+    /// that the program never goes from one look to the next across two settlements of funding.
+    Watched,
+}
+
+fn phoenix_walk(seed: u64, steps: usize, limit: u64, company: Company) -> World {
+    let mut rng = Rng(seed | 1);
+    let mut world = World::new(limit, 1_800_000_000 + (seed % 86_400) as i64);
+    world.vault.rules.max_leverage_bps = 20 * LEVERAGE_ONE;
+    world.desk.exact = company == Company::Alone;
+    world.desk.watched = company == Company::Watched;
+    let preloaded = if company != Company::Alone && rng.chance(30) { rng.below(limit * 2) } else { 0 };
+    world.register(preloaded);
+    world.replace_key(7);
+    world.ask_share(2_000);
+
+    for _ in 0..steps {
+        let market = rng.below(MARKETS as u64) as usize;
+        let slot = rng.below(MAX_PERPS as u64) as usize;
+        match rng.below(140) {
+            0..=13 => world.phoenix_deposit(1 + rng.below(limit / 2 + 1), &mut rng),
+            14..=33 => world.phoenix_add(market, &mut rng),
+            34..=47 => world.phoenix_reduce(market, &mut rng),
+            48..=57 => {
+                let there = world.desk.own + world.desk.foreign;
+                let amount = if rng.chance(40) { there } else { rng.below(there + 1) };
+                world.phoenix_withdraw(amount, &mut rng);
+            }
+            58..=62 => {
+                world.phoenix_sync();
+            }
+            63..=68 => world.funding_accrues(&mut rng),
+            69..=76 => world.now += rng.below(2 * DAY as u64) as i64,
+            77..=79 => world.claim(),
+            80..=83 => world.deposit(1 + rng.below(limit)),
+            84..=87 => {
+                let amount = if rng.chance(25) { world.balance } else { rng.below(world.balance + 1) };
+                world.withdraw(amount);
+            }
+            // the other two venues, under the same limit
+            88..=93 => world.open(slot, 1 + rng.below(limit / 2 + 1)),
+            94..=99 => world.keeper(&mut rng),
+            100..=102 => world.close(slot, &mut rng),
+            103..=104 => world.liquidate(slot),
+            105..=107 => world.bet(rng.below(MAX_BETS as u64) as usize, 1 + rng.below(limit / 2 + 1)),
+            108..=109 => {
+                let id = rng.below(MAX_BETS as u64) as usize;
+                let back = rng.below(world.staked[id].0 * 2 + 1);
+                world.sell_bet(id, back, rng.chance(45), 0);
+            }
+            _ if company == Company::Alone => {}
+            110..=117 => world.stranger_transfers(1 + rng.below(limit * 2)),
+            118 => world.desk.others += 1,
+            119..=126 => world.phoenix_liquidated(&mut rng),
+            127..=131 => world.ask_share(rng.below(SHARE_ONE as u64 + 1) as u16),
+            132..=134 => world.replace_key(7 + rng.below(3) as u8),
+            135..=136 => world.desk.unreadable = !world.desk.unreadable && rng.chance(50),
+            137 => world.ask_share(SHARE_ONE),
+            _ => world.funding_swings(&mut rng),
+        }
+        world.check();
+        world.check_phoenix();
+        let lost = world.really_lost_since(world.now - WEEK);
+        assert!(lost <= limit, "seed {seed}: really lost {lost} in seven days, limit {limit}");
+    }
+    world
+}
+
+#[test]
+fn the_phoenix_books_are_exact_when_nobody_else_touches_the_account() {
+    let mut accepted = 0;
+    let mut losses = 0;
+    for seed in 0..2_000u64 {
+        let limit = 5_000_000 + (seed % 83) * 5_000_000;
+        let world = phoenix_walk(seed.wrapping_mul(0xa076_1d64_78bd_642f) ^ 11, 400, limit, Company::Alone);
+        assert!(world.hidden.is_empty());
+        accepted += world.accepted;
+        losses += world.losses.len();
+    }
+    assert!(accepted > 10_000 && losses > 10_000, "{accepted} {losses}");
+}
+
+#[test]
+fn phoenix_never_loses_more_than_the_limit_when_every_transfer_in_is_followed_by_a_sync() {
+    let (mut accepted, mut refused, mut losses) = (0, 0, 0);
+    let (mut liquidations, mut top_ups, mut accrued) = (0, 0, 0);
+    for seed in 0..4_000u64 {
+        let limit = 5_000_000 + (seed % 79) * 5_000_000;
+        let world = phoenix_walk(seed.wrapping_mul(0xe703_7ed1_a0b4_28db) ^ 5, 500, limit, Company::Watched);
+        assert!(world.hidden.is_empty());
+        accepted += world.accepted;
+        refused += world.refused;
+        losses += world.losses.len();
+        liquidations += world.desk.liquidations;
+        top_ups += world.desk.top_ups;
+        accrued += u64::from(world.desk.accrued > 0);
+    }
+    assert!(accepted > 10_000 && refused > 10_000 && losses > 10_000, "{accepted} {refused} {losses}");
+    assert!(liquidations > 10_000 && top_ups > 10_000 && accrued > 500, "{liquidations} {top_ups} {accrued}");
+}
+
+/// The same walk with nobody syncing unless the walk happens to. It fails, on the one thing
+/// `unmet.rs` sets out: funding lost and made good between two looks is never seen.
+#[test]
+fn phoenix_never_loses_more_than_the_limit_with_strangers_at_every_step() {
+    for seed in 0..4_000u64 {
+        let limit = 5_000_000 + (seed % 79) * 5_000_000;
+        phoenix_walk(seed.wrapping_mul(0xe703_7ed1_a0b4_28db) ^ 5, 500, limit, Company::Everyone);
+    }
+}
+
+#[test]
+fn every_seven_day_span_is_covered_with_phoenix_in_it() {
+    for seed in 0..1_000u64 {
+        let limit = 20_000_000;
+        let world = phoenix_walk(seed.wrapping_mul(0x8ebc_6af0_9c88_c6e3) ^ 9, 600, limit, Company::Watched);
+        for (at, _) in &world.losses {
+            let span: u64 = world
+                .losses
+                .iter()
+                .filter(|(t, _)| *t <= *at && *t > *at - WEEK)
+                .map(|(_, amount)| *amount)
+                .sum();
+            assert!(span <= limit, "seed {seed}: {span} lost in the seven days to {at}");
+        }
+    }
+}
+
+/// A vault with a Phoenix account, and the account as the program would read it: `collateral`
+/// in it and one long in market 2 if `lots` is not zero, on which `funding` has been settled.
+fn phoenix_vault() -> World {
+    let mut world = World::new(100_000_000, 1_800_000_000);
+    world.vault.rules.max_leverage_bps = 20 * LEVERAGE_ONE;
+    world.register(0);
+    world
+}
+
+fn account(collateral: u64, lots: i64, funding: i64) -> PhoenixSeen {
+    let mut seen = PhoenixSeen { collateral: collateral as i64, ..Default::default() };
+    if lots != 0 {
+        seen.positions[0] = PhoenixPosition { asset: 2, base: lots, quote: -1_500_000 * lots, funding };
+    }
+    seen
+}
+
+/// 60 moved in and four SOL bought, for a fee of 0.21.
+fn sixty_in_and_long(vault: &mut Vault) -> PhoenixSeen {
+    vault.phoenix_booked(&account(0, 0, 0), &account(60_000_000, 0, 0), 60_000_000, 0, true);
+    let after = account(59_790_000, 400, 0);
+    vault.phoenix_booked(&account(60_000_000, 0, 0), &after, 0, 0, true);
+    after
+}
+
+#[test]
+fn money_moved_into_phoenix_is_at_risk_and_a_fee_is_a_loss() {
+    let mut world = phoenix_vault();
+    sixty_in_and_long(&mut world.vault);
+    let vault = &world.vault;
+    assert_eq!((vault.phoenix.book, vault.phoenix.reserved, vault.at_risk), (59_790_000, 59_790_000, 59_790_000));
+    assert_eq!((vault.lost(), vault.room(), vault.funded.banked), (210_000, 40_000_000, -60_000_000));
+    assert!(vault.check_phoenix_leverage(&account(59_790_000, 400, 0)).is_ok());
+    // twenty times the book is 1,195.80 of entry cost, and 8 SOL cost 1,200
+    assert!(vault.check_phoenix_leverage(&account(59_790_000, 800, 0)).is_err());
+}
+
+#[test]
+fn collateral_added_by_anyone_else_is_never_in_the_book() {
+    let mut world = phoenix_vault();
+    let held = sixty_in_and_long(&mut world.vault);
+    // the long is closed for 20 less, and somebody tops the account back up to where it was
+    let closed = account(39_790_000, 0, 0);
+    world.vault.phoenix_booked(&held, &closed, 0, 0, true);
+    assert!(!world.vault.phoenix_sync(world.now, Some(&account(59_790_000, 0, 0))));
+    assert_eq!((world.vault.phoenix.book, world.vault.lost()), (39_790_000, 20_210_000));
+
+    // everything comes out: the vault's own 39.79 counts, the stranger's 20 is plain balance
+    world.vault.phoenix_booked(&account(59_790_000, 0, 0), &account(0, 0, 0), 0, 59_790_000, true);
+    let vault = &world.vault;
+    assert_eq!((vault.at_risk, vault.lost(), vault.funded.banked), (0, 20_210_000, -20_210_000));
+}
+
+#[test]
+fn a_win_left_in_phoenix_backs_nothing_new_until_it_fits_under_the_limit() {
+    let mut world = phoenix_vault();
+    world.vault.phoenix_booked(&account(0, 0, 0), &account(100_000_000, 0, 0), 100_000_000, 0, true);
+    world.vault.phoenix_booked(&account(100_000_000, 0, 0), &account(150_000_000, 0, 0), 0, 0, true);
+    // 50 was won. Nothing more is at risk and nothing is lost, but there is no room for it.
+    assert_eq!((world.vault.phoenix.book, world.vault.at_risk, world.vault.room()), (150_000_000, 100_000_000, 0));
+    assert!(world.vault.phoenix_cover().is_err());
+
+    // 60 comes home: it pays down what was put in, and the rest of the book now fits
+    world.vault.phoenix_booked(&account(150_000_000, 0, 0), &account(90_000_000, 0, 0), 0, 60_000_000, true);
+    assert_eq!((world.vault.phoenix.reserved, world.vault.room()), (40_000_000, 60_000_000));
+    world.vault.phoenix_cover().unwrap();
+    let vault = &world.vault;
+    assert_eq!((vault.phoenix.reserved, vault.at_risk, vault.room()), (90_000_000, 90_000_000, 10_000_000));
+    assert_eq!(vault.lost(), 0);
+}
+
+#[test]
+fn a_position_changed_by_somebody_else_writes_the_account_off_and_holds_what_is_left() {
+    let mut world = phoenix_vault();
+    sixty_in_and_long(&mut world.vault);
+    // a liquidator closed it, leaving 5, and a top-up of 100 followed to make it look whole
+    let now = world.now;
+    assert!(world.vault.phoenix_sync(now, Some(&account(105_000_000, 0, 0))));
+    let vault = &world.vault;
+    assert_eq!((vault.phoenix.book, vault.phoenix.reserved, vault.lost()), (0, 0, 60_000_000));
+    assert_eq!(vault.locked_until, now + WIPEOUT_LOCK);
+    // whose the 105 is cannot be told, so all of it is held at risk until it leaves
+    assert_eq!((vault.phoenix.held, vault.at_risk, vault.room()), (105_000_000, 105_000_000, 0));
+
+    // looking again changes nothing, and does not lock again
+    assert!(!world.vault.phoenix_sync(now + 3_600, Some(&account(105_000_000, 0, 0))));
+    assert_eq!(world.vault.locked_until, now + WIPEOUT_LOCK);
+
+    // 100 comes home and frees that much. It is not proceeds. The 5 left is then lost as
+    // margin somewhere, and is booked a second time, in the week it went.
+    world.vault.phoenix_booked(&account(105_000_000, 0, 0), &account(5_000_000, 0, 0), 0, 100_000_000, true);
+    assert_eq!((world.vault.phoenix.held, world.vault.funded.banked), (5_000_000, -60_000_000));
+    world.vault.phoenix_sync(now + 7_200, Some(&account(0, 0, 0)));
+    assert_eq!((world.vault.phoenix.held, world.vault.at_risk, world.vault.lost()), (0, 0, 65_000_000));
+}
+
+#[test]
+fn funding_settled_by_a_stranger_is_booked_from_the_position_not_from_the_balance() {
+    let mut world = phoenix_vault();
+    sixty_in_and_long(&mut world.vault);
+    // 7 of funding was paid when a stranger's transfer of 30 settled it
+    assert!(!world.vault.phoenix_sync(world.now, Some(&account(82_790_000, 400, -7_000_000))));
+    let vault = &world.vault;
+    assert_eq!((vault.phoenix.book, vault.lost(), vault.at_risk), (52_790_000, 7_210_000, 52_790_000));
+    assert!(!vault.locked(world.now));
+
+    // funding received the same way is the position's own gain
+    world.vault.phoenix_sync(world.now, Some(&account(84_790_001, 400, -5_000_000)));
+    assert_eq!((world.vault.phoenix.book, world.vault.phoenix.reserved), (54_790_000, 52_790_000));
+}
+
+#[test]
+fn a_share_accrues_on_what_comes_home_above_the_mark_and_cannot_be_taken_back() {
+    let mut world = phoenix_vault();
+    world.replace_key(7);
+    world.ask_share(2_500);
+    world.vault.phoenix_booked(&account(0, 0, 0), &account(100_000_000, 0, 0), 100_000_000, 0, true);
+    world.vault.phoenix_booked(&account(100_000_000, 0, 0), &account(140_000_000, 0, 0), 0, 0, true);
+    // the gain is still in Phoenix: nothing is owed, and the terms cannot be changed against the key
+    assert_eq!(world.vault.funded.owed, 0);
+    assert!(world.vault.change_share(2_499).is_err());
+    assert!(world.vault.replace_trader(Pubkey::new_from_array([8; 32])).is_err());
+    world.vault.change_share(5_000).unwrap();
+
+    // 110 of the 140 comes home: 10 above everything sent, at the share in force now
+    world.vault.phoenix_booked(&account(140_000_000, 0, 0), &account(30_000_000, 0, 0), 0, 110_000_000, true);
+    assert_eq!((world.vault.funded.banked, world.vault.funded.high, world.vault.funded.owed), (10_000_000, 10_000_000, 5_000_000));
+    assert!(world.vault.keeps_owed(4_999_999).is_err() && world.vault.keeps_owed(5_000_000).is_ok());
+
+    // the rest follows, and a top-up withdrawn with it earns nothing
+    world.vault.phoenix_booked(&account(80_000_000, 0, 0), &account(0, 0, 0), 0, 80_000_000, true);
+    assert_eq!((world.vault.funded.banked, world.vault.funded.owed), (40_000_000, 20_000_000));
+
+    // with nothing left in Phoenix the share can come down; what is owed stays owed, and the
+    // key cannot be replaced until it is paid
+    world.vault.change_share(0).unwrap();
+    assert_eq!(world.vault.funded.owed, 20_000_000);
+    assert!(world.vault.replace_trader(Pubkey::new_from_array([8; 32])).is_err());
+    world.vault.funded.owed = 0;
+    world.vault.replace_trader(Pubkey::new_from_array([8; 32])).unwrap();
+    assert_eq!(world.vault.funded, Funded::default());
+}
+
+#[test]
+fn an_account_that_cannot_be_read_is_written_off_and_not_trusted_when_it_can_be_again() {
+    let mut world = phoenix_vault();
+    let held = sixty_in_and_long(&mut world.vault);
+    let now = world.now;
+    assert!(world.vault.phoenix_sync(now, None));
+    let vault = &world.vault;
+    assert_eq!((vault.lost(), vault.phoenix.book, vault.phoenix.held), (60_000_000, 0, 59_790_000));
+    assert!(!vault.phoenix_idle(), "its position is remembered");
+    assert!(!world.vault.phoenix_sync(now + 60, None), "nothing more to learn, and no second lock");
+
+    // readable again and looking untouched: what happened in between is unknown, so what was
+    // held is booked as gone and whatever is there now is held in its place
+    assert!(world.vault.phoenix_sync(now + 120, Some(&held)));
+    let vault = &world.vault;
+    assert_eq!((vault.phoenix.book, vault.phoenix.held, vault.at_risk), (0, 59_790_000, 59_790_000));
+    assert_eq!(vault.lost(), 60_000_000 + 59_790_000);
+}
+
+#[test]
+fn collateral_of_another_kind_moving_inside_a_call_writes_a_way_out_off() {
+    let mut world = phoenix_vault();
+    let held = sixty_in_and_long(&mut world.vault);
+    // the close shows a gain of 30, in a call in which something that is no position moved too
+    world.vault.phoenix_booked(&held, &account(89_790_000, 0, 0), 0, 0, false);
+    let vault = &world.vault;
+    assert_eq!((vault.phoenix.book, vault.lost(), vault.phoenix.held), (0, 60_000_000, 89_790_000));
+    assert!(!vault.locked(world.now));
 }

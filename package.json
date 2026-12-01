@@ -5,8 +5,8 @@
   "scripts": {
     "build:program": "anchor build --ignore-keys && pnpm idl",
     "idl": "cp target/idl/brake.json sdk/src/idl/brake.json",
-    "test": "cargo test",
-    "fixtures": "scripts/fetch-jupiter-fixtures.sh && scripts/fetch-predict-fixtures.sh",
+    "test": "cargo test --no-fail-fast",
+    "fixtures": "scripts/fetch-jupiter-fixtures.sh && scripts/fetch-predict-fixtures.sh && scripts/fetch-phoenix-fixtures.sh",
     "validator": "scripts/local-validator.sh",
     "keeper": "pnpm --filter keeper start",
     "local": "pnpm --filter keeper cli",

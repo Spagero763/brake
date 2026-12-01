@@ -23,6 +23,8 @@ use {
     solana_transaction::versioned::VersionedTransaction,
 };
 
+pub mod phoenix;
+
 pub const SYSTEM: Pubkey = anchor_lang::solana_program::system_program::ID;
 pub const TOKEN: Pubkey = anchor_spl::token::ID;
 pub const ATA: Pubkey = anchor_spl::associated_token::ID;
@@ -201,12 +203,15 @@ pub struct World {
     pub token: Pubkey,
     /// Compute units used by the last transaction that went through.
     pub units: u64,
+    /// And what it logged.
+    pub logs: Vec<String>,
     mint_authority: Keypair,
     cranker: Keypair,
     /// Creates, seeds and resolves every market.
     maker: Keypair,
     counter: u64,
     markets: u64,
+    pub exchange: Option<phoenix::Exchange>,
 }
 
 impl World {
@@ -263,11 +268,13 @@ impl World {
             authority: Pubkey::default(),
             token: Pubkey::default(),
             units: 0,
+            logs: Vec::new(),
             mint_authority,
             cranker,
             maker,
             counter: 0,
             markets: 0,
+            exchange: None,
         };
         w.set_time(now);
         w
@@ -296,6 +303,7 @@ impl World {
     fn run(&mut self, tx: VersionedTransaction) -> Result<(), String> {
         let meta = self.svm.send_transaction(tx).map_err(|e| format!("{:?}\n{}", e.err, e.meta.logs.join("\n")))?;
         self.units = meta.compute_units_consumed;
+        self.logs = meta.logs;
         Ok(())
     }
 
@@ -459,12 +467,22 @@ impl World {
     }
 
     /// The position of each slot in use, in slot order, then the request still waiting.
-    fn observed(&self) -> Vec<AccountMeta> {
+    fn watched(&self) -> Vec<AccountMeta> {
         let vault = self.state();
         let mut accounts: Vec<AccountMeta> =
             vault.perps.iter().filter(|p| p.cost > 0).map(|p| ro(p.position)).collect();
         if vault.pending.kind != PENDING_NONE {
             accounts.push(ro(vault.pending.request));
+        }
+        accounts
+    }
+
+    /// The same, followed by the vault's Phoenix account once it has one.
+    fn observed(&self) -> Vec<AccountMeta> {
+        let mut accounts = self.watched();
+        let phoenix = self.state().phoenix;
+        if phoenix.registered() {
+            accounts.push(ro(phoenix.trader));
         }
         accounts
     }
