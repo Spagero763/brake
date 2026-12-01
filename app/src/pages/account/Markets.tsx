@@ -28,7 +28,7 @@ function Price({ side, price }: { side: 'yes' | 'no'; price: number }) {
   return (
     <p className="flex items-baseline gap-1.5">
       <Roll className="num text-[1.375rem] leading-none" value={cents(price)} />
-      <span className="text-sm text-bone-2">{side}</span>
+      <span className="text-sm text-ink-2">{side}</span>
     </p>
   )
 }
@@ -52,15 +52,15 @@ function Row({ market, bet, now, busy, vault, stake, run }: RowProps) {
     <li className="rule grid grid-cols-2 items-center gap-x-6 gap-y-4 py-5 lg:grid-cols-[minmax(0,1.6fr)_6.5rem_6.5rem_minmax(0,1fr)_17.5rem]">
       <div className="col-span-2 min-w-0 lg:col-span-1">
         <p className="text-[1.0625rem] leading-snug">{market.name}</p>
-        <p className="mt-1 text-sm text-bone-2">{ending(market, now)}</p>
+        <p className="mt-1 text-sm text-ink-2">{ending(market, now)}</p>
       </div>
       <Price side="yes" price={market.yesPrice} />
       <Price side="no" price={market.noPrice} />
-      <p className="col-span-2 text-sm leading-snug text-bone-2 empty:hidden lg:col-span-1 lg:empty:block">
+      <p className="col-span-2 text-sm leading-snug text-ink-2 empty:hidden lg:col-span-1 lg:empty:block">
         {bet && (
           <>
-            Held: <span className="num text-bone">{usd(bet.cost)}</span> on{' '}
-            <span className="num text-bone">{[bet.yes > 0n && `${toNumber(bet.yes).toFixed(2)} yes`, bet.no > 0n && `${toNumber(bet.no).toFixed(2)} no`].filter(Boolean).join(', ')}</span>
+            Held: <span className="num text-ink">{usd(bet.cost)}</span> on{' '}
+            <span className="num text-ink">{[bet.yes > 0n && `${toNumber(bet.yes).toFixed(2)} yes`, bet.no > 0n && `${toNumber(bet.no).toFixed(2)} no`].filter(Boolean).join(', ')}</span>
           </>
         )}
       </p>
@@ -140,7 +140,7 @@ export function Markets({ account, signer, snapshot, now, onConsider }: MarketsP
           <h2 id="markets" className="head">
             Prediction markets
           </h2>
-          <p className="mt-3 max-w-[34rem] text-[0.9375rem] leading-snug text-bone-2">
+          <p className="mt-3 max-w-[34rem] text-[0.9375rem] leading-snug text-ink-2">
             Read from the pm-AMM program on {cluster.name}. A stake counts against the weekly limit in full. Selling is never blocked. Writing a stake off
             books what is left of it as lost.
           </p>
@@ -179,12 +179,12 @@ export function Markets({ account, signer, snapshot, now, onConsider }: MarketsP
           />
         ))}
         {shown.length === 0 && (
-          <li className="rule py-5 text-[0.9375rem] text-bone-2">
+          <li className="rule py-5 text-[0.9375rem] text-ink-2">
             No markets on {cluster.name} yet.{cluster.keeper ? ' Create three with pnpm local markets seed.' : ''}
           </li>
         )}
       </ul>
-      {account.markets.length > SHOWN && <p className="rule pt-4 text-sm text-bone-2">{account.markets.length - SHOWN} more markets are not shown.</p>}
+      {account.markets.length > SHOWN && <p className="rule pt-4 text-sm text-ink-2">{account.markets.length - SHOWN} more markets are not shown.</p>}
     </section>
   )
 }

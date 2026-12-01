@@ -1,4 +1,4 @@
-import { BONE, RISK, SIGNAL, rgba } from '@/ui/tokens'
+import { INK, RISK, SIGNAL, rgba } from '@/ui/tokens'
 
 type Ctx = CanvasRenderingContext2D
 
@@ -52,7 +52,7 @@ export function drawLane(ctx: Ctx, frame: Frame, lane: Lane) {
 
   ctx.clearRect(0, 0, width, floor + BELOW)
 
-  ctx.fillStyle = rgba(BONE, quiet ? 0.42 : 1)
+  ctx.fillStyle = rgba(INK, quiet ? 0.42 : 1)
   for (let day = 0; day < count; day++) {
     if (lost[day] <= 0) continue
     const top = Math.min(y(lost[day]), floor - 1)
@@ -92,13 +92,13 @@ export function drawLane(ctx: Ctx, frame: Frame, lane: Lane) {
 
   if (lane.cut) {
     // a piece of the column set above a gap: it goes on, and by more than is drawn
-    ctx.fillStyle = rgba(BONE)
+    ctx.fillStyle = rgba(INK)
     for (let day = 0; day < count; day++) {
       if (lost[day] + risk[day] > scale) ctx.fillRect(edge(day), reach - CUT_GAP - CUT_MARK, span(day), CUT_MARK)
     }
   }
 
-  ctx.fillStyle = rgba(BONE, 0.3)
+  ctx.fillStyle = rgba(INK, 0.3)
   ctx.fillRect(0, floor, width, 1)
 
   const line = Math.round(y(lane.limit))
@@ -139,7 +139,7 @@ export function drawOverview(ctx: Ctx, width: number, height: number, lane: Pick
   const track = height - 5
   for (let x = 0; x < width; x++) {
     if (used[x] > 0) {
-      ctx.fillStyle = rgba(BONE, 0.42)
+      ctx.fillStyle = rgba(INK, 0.42)
       const tall = Math.max(1, Math.min(1, used[x] / lane.scale) * track)
       ctx.fillRect(x, height - tall, 1, tall)
     }

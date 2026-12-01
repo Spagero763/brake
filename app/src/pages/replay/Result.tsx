@@ -30,9 +30,11 @@ interface ResultProps {
   day: number | null
   onDay(day: number): void
   search(wallet: string): string
+  /** The same wallet on the other venue, as an address-bar query. */
+  other: string
 }
 
-export function Result({ outcome, day, onDay, search }: ResultProps) {
+export function Result({ outcome, day, onDay, search, other }: ResultProps) {
   const { days } = outcome
   const [hovered, setHovered] = useState<number | null>(null)
   const away = useLocalCopy() === 'down'
@@ -44,7 +46,7 @@ export function Result({ outcome, day, onDay, search }: ResultProps) {
   return (
     <>
       <section className="rule mt-[clamp(2rem,5vw,4rem)] pt-[clamp(2rem,5vw,4rem)]" aria-live="polite">
-        <Headline outcome={outcome} />
+        <Headline outcome={outcome} other={other} />
         <div className="cols mt-[clamp(2.5rem,5vw,4.5rem)] gap-y-16">
           <div className="col-span-12 lg:col-span-7">
             <Comparison outcome={outcome} />
@@ -86,7 +88,7 @@ export function Result({ outcome, day, onDay, search }: ResultProps) {
           The account makes you choose first.
         </h2>
         <div className="cols mt-[clamp(2rem,5vw,4rem)] gap-y-8">
-          <p className="col-span-12 max-w-[30rem] leading-relaxed text-bone-2 md:col-span-7">
+          <p className="col-span-12 max-w-[30rem] leading-relaxed text-ink-2 md:col-span-7">
             Here the limit was picked after the trades. In the account you set it before them, the program that holds the money enforces it, and loosening it takes 72
             hours.{away && ' The account runs on a local copy of the chain. Its page says how to start one.'}
           </p>

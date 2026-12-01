@@ -23,7 +23,7 @@ const ROW = { wide: 60, narrow: 128 }
 const SPARE = 6
 
 function behind(row: RefusedRow, cap: number | undefined): string {
-  if (row.reason === 'limit') return `${usdNumber(row.collateral)} asked, ${usdNumber(row.room)} of room`
+  if (row.reason === 'limit') return row.needed === undefined ? `${usdNumber(row.collateral)} asked, ${usdNumber(row.room)} of room` : `${usdNumber(row.needed)} needed inside, ${usdNumber(row.room)} allowed`
   if (row.reason === 'lock') return row.lockedUntil === null ? 'A liquidation less than a day before' : `Until ${utcMinute(row.lockedUntil)}`
   const asked = row.collateral > 0 ? leverage(row.size / row.collateral) : ''
   return cap === undefined ? asked : `${asked} asked, cap ${leverage(cap)}`
@@ -39,11 +39,11 @@ function Trade({ row, cap, top, height }: { row: RefusedRow; cap: number | undef
   const won = row.result > 0
   return (
     <li
-      className="absolute inset-x-0 grid grid-cols-[1fr_auto] content-center items-baseline gap-x-6 gap-y-1 border-t border-line lg:grid-cols-[10.5rem_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_7.5rem]"
+      className="absolute inset-x-0 grid grid-cols-[1fr_auto] content-center items-baseline gap-x-6 gap-y-1 border-t border-rule lg:grid-cols-[10.5rem_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)_7.5rem]"
       style={{ top, height }}
     >
       <a
-        className="num text-xs text-bone-2 underline-offset-4 hover:text-bone hover:underline"
+        className="num text-xs text-ink-2 underline-offset-4 hover:text-ink hover:underline"
         href={`https://solscan.io/tx/${row.signature}`}
         target="_blank"
         rel="noreferrer"
@@ -52,19 +52,19 @@ function Trade({ row, cap, top, height }: { row: RefusedRow; cap: number | undef
         {utcMinute(row.time)}
       </a>
       <span className="row-span-2 self-center text-right lg:order-5 lg:row-span-1">
-        <span className={`num text-[0.9375rem] ${won ? 'text-bone' : 'text-bone-2'}`}>{row.fate === 'open' && row.result === 0 ? 'open' : signed(row.result)}</span>
+        <span className={`num text-[0.9375rem] ${won ? 'text-ink' : 'text-ink-2'}`}>{row.fate === 'open' && row.result === 0 ? 'open' : signed(row.result)}</span>
       </span>
       <span className="text-[0.9375rem] leading-snug">
         <span className="capitalize">{row.side}</span> {row.market.replace('-PERP', '')}
-        <span className="num ml-2.5 text-xs text-bone-2">
-          {row.size > 0 ? `${usdNumber(row.size)} on ${usdNumber(row.collateral)}` : `${usdNumber(row.collateral)} added`}
+        <span className="num ml-2.5 text-xs text-ink-2">
+          {row.needed !== undefined ? usdNumber(row.size) : row.size > 0 ? `${usdNumber(row.size)} on ${usdNumber(row.collateral)}` : `${usdNumber(row.collateral)} added`}
         </span>
       </span>
       <span className="col-span-2 leading-snug lg:col-span-1">
-        <span className="label !text-signal">{REASON[row.reason]}</span>
-        <span className="num ml-2.5 text-xs text-bone-2">{behind(row, cap)}</span>
+        <span className="label !text-signal-ink">{REASON[row.reason]}</span>
+        <span className="num ml-2.5 text-xs text-ink-2">{behind(row, cap)}</span>
       </span>
-      <span className={`col-span-2 text-[0.9375rem] leading-snug lg:col-span-1 ${won ? '' : 'text-bone-2'}`}>{fate(row)}</span>
+      <span className={`col-span-2 text-[0.9375rem] leading-snug lg:col-span-1 ${won ? '' : 'text-ink-2'}`}>{fate(row)}</span>
     </li>
   )
 }
@@ -138,7 +138,7 @@ export function RefusedList({ outcome, jump }: RefusedListProps) {
   const last = Math.min(rows.length, Math.ceil(top / height) + shown + SPARE)
 
   if (refused.length === 0) {
-    return <p className="rule py-5 text-[0.9375rem] text-bone-2">Nothing was refused. Every trade in this history fits inside the limit.</p>
+    return <p className="rule py-5 text-[0.9375rem] text-ink-2">Nothing was refused. Every trade in this history fits inside the limit.</p>
   }
 
   return (
@@ -177,14 +177,14 @@ export function RefusedList({ outcome, jump }: RefusedListProps) {
         <span className="label">In the real account</span>
         <span className="label text-right">Its result</span>
       </div>
-      <div ref={scroller} className="strip-scroll mt-5 overflow-y-auto border-b border-line lg:mt-0" style={{ height: shown * height + 1 }} onScroll={(event) => setTop(event.currentTarget.scrollTop)} tabIndex={0}>
+      <div ref={scroller} className="strip-scroll mt-5 overflow-y-auto border-b border-rule lg:mt-0" style={{ height: shown * height + 1 }} onScroll={(event) => setTop(event.currentTarget.scrollTop)} tabIndex={0}>
         <ol className="relative" style={{ height: rows.length * height }} aria-label={`${count(rows.length)} refused trades`}>
           {rows.slice(first, last).map((row, i) => (
             <Trade key={row.signature} row={row} cap={rules.maxLeverage} top={(first + i) * height} height={height} />
           ))}
         </ol>
       </div>
-      <p className="mt-3 text-sm text-bone-2">
+      <p className="mt-3 text-sm text-ink-2">
         {rows.length === 0
           ? 'None of the refused trades match.'
           : `${count(rows.length)} ${rows.length === 1 ? 'trade' : 'trades'}, oldest first. A result is what the trade's own money made or lost after fees. For one still open, only what has been paid out.`}

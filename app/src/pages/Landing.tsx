@@ -1,19 +1,21 @@
-import { Calls } from './landing/Calls'
-import { Cannot } from './landing/Cannot'
 import { Hero } from './landing/Hero'
-import { Measured } from './landing/Measured'
-import { Rules } from './landing/Rules'
-import { SecondKey } from './landing/SecondKey'
+import { Inside } from './landing/sections/Inside'
+import { Proof } from './landing/sections/Proof'
+import { Rules } from './landing/sections/Rules'
+import { TryIt } from './landing/sections/TryIt'
+import { TwoKeys } from './landing/sections/TwoKeys'
+import { WhoLoses } from './landing/sections/WhoLoses'
 
 export function Landing() {
   return (
     <>
       <Hero />
+      <WhoLoses />
       <Rules />
-      <SecondKey />
-      <Measured />
-      <Cannot />
-      <Calls />
+      <TwoKeys />
+      <Inside />
+      <TryIt />
+      <Proof />
     </>
   )
 }

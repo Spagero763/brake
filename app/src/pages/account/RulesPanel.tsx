@@ -76,13 +76,13 @@ export function RulesPanel({ account, signer, vault, view }: RulesPanelProps) {
       ) : (
         <dl className="mt-3">
           <div className="rule flex flex-col gap-2 py-3">
-            <dt className="text-sm text-bone-2">Weekly limit</dt>
+            <dt className="text-sm text-ink-2">Weekly limit</dt>
             <dd className="num -ml-[0.05em] text-[clamp(1.75rem,2.4vw,2.25rem)] leading-none text-signal">
               <Roll value={usd(rules.weeklyLoss)} />
             </dd>
           </div>
           <div className="rule flex items-baseline justify-between py-3">
-            <dt className="text-[0.9375rem] text-bone-2">Leverage cap</dt>
+            <dt className="text-[0.9375rem] text-ink-2">Leverage cap</dt>
             <dd className="num text-[1.0625rem]">
               <Roll value={leverage(times(rules))} />
             </dd>
@@ -101,7 +101,7 @@ export function RulesPanel({ account, signer, vault, view }: RulesPanelProps) {
           <Tape left={(view.queuedSeconds ?? 0) / LOOSEN_DELAY}>
             <Roll className="num text-xs" value={clock(view.queuedSeconds ?? 0)} />
           </Tape>
-          <p className="mt-3 text-sm text-bone-2">Looser rules wait out 72 hours. Until then the tighter ones hold.</p>
+          <p className="mt-3 text-sm text-ink-2">Looser rules wait out 72 hours. Until then the tighter ones hold.</p>
         </div>
       )}
 

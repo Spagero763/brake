@@ -12,7 +12,7 @@ import { Roll } from '@/ui/Roll'
 import { Answer } from './Answer'
 import { useOrder } from './useOrder'
 
-const Figure = ({ children }: { children: string }) => <span className="num text-bone">{children}</span>
+const Figure = ({ children }: { children: string }) => <span className="num text-ink">{children}</span>
 
 function Position({ held, price, onClose, busy, waiting }: { held: Held; price: bigint; onClose(): void; busy: boolean; waiting: boolean }) {
   const { position, side } = held
@@ -26,13 +26,13 @@ function Position({ held, price, onClose, busy, waiting }: { held: Held; price: 
     >
       <p className="flex items-baseline gap-2.5">
         <span className="display text-2xl capitalize tracking-[-0.03em]">{side}</span>
-        <span className="text-sm text-bone-2">SOL</span>
+        <span className="text-sm text-ink-2">SOL</span>
       </p>
       <div className="text-right lg:order-3">
         <Roll className="num text-[clamp(1.5rem,2.2vw,2rem)] leading-none" value={`${result < 0n ? '-' : '+'}${usd(result < 0n ? -result : result)}`} />
-        <p className="mt-1.5 text-sm text-bone-2">so far</p>
+        <p className="mt-1.5 text-sm text-ink-2">so far</p>
       </div>
-      <p className="col-span-2 max-w-[32rem] text-sm leading-relaxed text-bone-2 lg:order-2 lg:col-span-1">
+      <p className="col-span-2 max-w-[32rem] text-sm leading-relaxed text-ink-2 lg:order-2 lg:col-span-1">
         <Figure>{usd(position.sizeUsd)}</Figure> on <Figure>{usd(held.cost)}</Figure> put in, entered at <Figure>{usd(position.entryPrice)}</Figure>.{' '}
         {position.liquidationPrice !== null && (
           <>
@@ -85,20 +85,20 @@ function Request({ vault, now, onCancel, busy }: { vault: Vault; now: number; on
     <motion.li className="rule origin-left py-5" {...arrive(-20)}>
       <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
         <div>
-          <span className="text-sm text-bone-2">Waiting on Jupiter's keeper</span>
+          <span className="text-sm text-ink-2">Waiting on Jupiter's keeper</span>
           <p className="mt-2 text-[1.0625rem]">
             {pending.kind === 'open' ? `Open ${side} on ${usd(pending.amount)}` : `Close the ${side}`}
-            <span className="num ml-3 text-sm text-bone-2">{waited}s</span>
+            <span className="num ml-3 text-sm text-ink-2">{waited}s</span>
           </p>
         </div>
         <Button look="line" onClick={onCancel} busy={busy} disabled={left > 0}>
           {left > 0 ? `Cancel in ${left}s` : 'Cancel the request'}
         </Button>
       </div>
-      <div className="mt-4 h-0.5 bg-line" aria-hidden>
-        <div className="h-full bg-bone transition-[width] duration-1000 ease-linear" style={{ width: `${Math.min(100, (waited / REQUEST_LIFETIME) * 100)}%` }} />
+      <div className="mt-4 h-0.5 bg-rule" aria-hidden>
+        <div className="h-full bg-ink transition-[width] duration-1000 ease-linear" style={{ width: `${Math.min(100, (waited / REQUEST_LIFETIME) * 100)}%` }} />
       </div>
-      <p className="mt-3 text-sm text-bone-2">
+      <p className="mt-3 text-sm text-ink-2">
         {left > 0
           ? 'A keeper usually fills it within seconds. Deposits, withdrawals and bets go on as usual. Another open or close waits until it is answered.'
           : `No keeper took it in ${REQUEST_LIFETIME} seconds. You can take it back yourself.`}
@@ -143,7 +143,7 @@ export function Positions({ account, signer, vault, venue, held, now }: Position
             <Position key={h.side} held={h} price={venue.price} waiting={waiting} busy={order.busy} onClose={() => void order.run(closePosition(vault, h.position.address, h.side, venue.price))} />
           ))}
         </AnimatePresence>
-        {!waiting && held.length === 0 && <li className="rule py-5 text-[0.9375rem] text-bone-2">Nothing open. Nothing is at risk in perps.</li>}
+        {!waiting && held.length === 0 && <li className="rule py-5 text-[0.9375rem] text-ink-2">Nothing open. Nothing is at risk in perps.</li>}
       </ul>
       <div className="rule flex flex-col gap-3 pt-4 empty:hidden">
         <Answer order={order} />

@@ -44,11 +44,11 @@ export function KeyPanel({ account, signer, vault }: { account: Account; signer:
               Remove
             </Button>
           </div>
-          <p className="rule pt-3 text-sm text-bone-2">It can open and close perps inside the rules. It cannot withdraw, trade outcomes or change a rule.</p>
+          <p className="rule pt-3 text-sm text-ink-2">It can open and close perps inside the rules. It cannot withdraw, trade outcomes or change a rule.</p>
         </div>
       ) : (
         <div className="mt-3 flex flex-col gap-4">
-          <p className="text-[0.9375rem] leading-snug text-bone-2">None. Name a key that may trade perps for this account and do nothing else.</p>
+          <p className="text-[0.9375rem] leading-snug text-ink-2">None. Name a key that may trade perps for this account and do nothing else.</p>
           <Field label="Its address" value={text} onChange={setText} inputMode="text" placeholder="Paste a public key" />
           <Button look="line" disabled={!key || key.equals(vault.owner)} busy={order.busy} onClick={() => key && void set(key)}>
             Set the second key

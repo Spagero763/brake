@@ -18,6 +18,15 @@ export interface Example {
   detail: string
 }
 
+/** Wallets measured on Phoenix. The last is there on purpose: a limit does not help everyone. */
+export const PHOENIX_EXAMPLES: Example[] = [
+  { wallet: 'ApkGUZSJDLZxduDEYpaDf3gwt3GayezLJKZSVtAUhcye', shows: 'Liquidated again and again', detail: 'The wallet of the case study. Most of its loss comes in a few bad weeks.' },
+  { wallet: '44NufeScNk1tmecRRPBfZaS5bEM68pCaBnbRMpZCTLBd', shows: 'A winner the limit holds back', detail: 'It ends well ahead. Under a small limit most of its orders are refused, and so is most of the gain.' },
+  { wallet: '5yHSgnsdYf95Hfa7NNGfgFWiZQUSJgTAwrDMKuyXsEUp', shows: 'Many small trades, no liquidations', detail: 'Over a thousand orders. A limit changes little until it is tight.' },
+  { wallet: '8LSr8dmsxu4EEM7fHfGTkS3W4rW8TGDd3YXHX1J8FcqG', shows: 'A limit makes it worse', detail: 'It ends a little ahead. Under a mid-sized limit the orders that would have won it back are refused.' },
+]
+
+/** Wallets measured on Jupiter Perps. */
 export const EXAMPLES: Example[] = [
   { wallet: '7ps9UmouAReHmJ9qVXDB57vuPw4NVtmMKjYVqwRvFstK', shows: 'Very active, small stakes', detail: 'Thousands of trades at about $11 each. Nearly the whole loss is fees.' },
   { wallet: '4JyC3yixQzrZr9SZFmS6CetHsLkLFr4MbhHMMDQt16K1', shows: 'Liquidated again and again', detail: 'Almost three years of history. The loss is well beyond the fees.' },

@@ -41,12 +41,12 @@ export function Create({ account, signer }: { account: Account; signer: Signer }
       <div className="cols gap-y-10">
         <div className="col-span-12 lg:col-span-7">
           <h1 className="display max-w-[10ch] text-[clamp(2.75rem,7.4vw,7.5rem)]">Set the limit.</h1>
-          <p className="mt-6 max-w-[30rem] leading-relaxed text-bone-2">
+          <p className="mt-6 max-w-[30rem] leading-relaxed text-ink-2">
             The most this account may lose in any seven days, and the most leverage a position may carry. You can tighten either at once. Loosening takes 72
             hours.
           </p>
           {burner && (
-            <p className="mt-4 max-w-[30rem] text-sm leading-relaxed text-bone-3">
+            <p className="mt-4 max-w-[30rem] text-sm leading-relaxed text-ink-3">
               You are signing with a burner key: a throwaway key made in this browser, good only on the local copy.
             </p>
           )}
@@ -65,7 +65,7 @@ export function Create({ account, signer }: { account: Account; signer: Signer }
           note={
             <div className="flex max-w-[34rem] flex-col items-start gap-4 pt-4">
               {broke && (
-                <p className="text-[0.9375rem] leading-snug text-bone-2">
+                <p className="text-[0.9375rem] leading-snug text-ink-2">
                   This key holds no SOL to pay for the account. {cluster.keeper ? 'Get test funds from the faucet above first.' : 'Fund it first.'}
                 </p>
               )}

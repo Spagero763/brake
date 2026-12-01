@@ -28,7 +28,7 @@ export function LockPanel({ account, signer, vault, now }: LockPanelProps) {
   return (
     <section aria-labelledby="lock-panel" className="flex items-center gap-6">
       <Ring left={left / WIPEOUT_LOCK} className="w-[7.5rem] shrink-0">
-        <Roll className={`num text-[0.8125rem] ${locked ? 'text-signal' : 'text-bone-3'}`} value={clock(left)} />
+        <Roll className={`num text-[0.8125rem] ${locked ? 'text-signal' : 'text-ink-3'}`} value={clock(left)} />
       </Ring>
       <div className="min-w-0">
         <h2 id="lock-panel" className={`head ${locked ? 'text-signal' : ''}`}>
@@ -37,13 +37,13 @@ export function LockPanel({ account, signer, vault, now }: LockPanelProps) {
         {locked ? (
           <>
             <p className="mt-2 text-[0.9375rem] leading-snug first-letter:uppercase">{LOCKED.message}.</p>
-            <p className="num mt-1.5 text-[0.6875rem] text-bone-3">
+            <p className="num mt-1.5 text-[0.6875rem] text-ink-3">
               Brake / {LOCKED.name} {LOCKED.code}
             </p>
           </>
         ) : (
           <>
-            <p className="mt-2 text-[0.9375rem] leading-snug text-bone-2">Open. A liquidation locks new trades for 24 hours.</p>
+            <p className="mt-2 text-[0.9375rem] leading-snug text-ink-2">Open. A liquidation locks new trades for 24 hours.</p>
             <Button look="text" className="!h-9" busy={order.busy} onClick={() => void order.run(lock(vault, now + WIPEOUT_LOCK))}>
               Lock it yourself for a day
             </Button>

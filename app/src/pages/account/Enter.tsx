@@ -12,7 +12,7 @@ export function Enter() {
     <div className="cols gap-y-12 py-[clamp(2.5rem,7vw,6rem)]">
       <div className="col-span-12 lg:col-span-7">
         <h1 className="display max-w-[11ch] text-[clamp(2.75rem,7.4vw,7.5rem)]">Bring a key.</h1>
-        <p className="mt-6 max-w-[30rem] leading-relaxed text-bone-2">
+        <p className="mt-6 max-w-[30rem] leading-relaxed text-ink-2">
           The account belongs to the key that opens it. That key sets the rules, deposits and withdraws. Everything else is the program.
         </p>
       </div>
@@ -20,7 +20,7 @@ export function Enter() {
         {local && (
           <div className="rule py-5">
             <span className="label">On the local copy</span>
-            <p className="mt-2 text-[0.9375rem] leading-snug text-bone-2">A key made in this browser and kept in its storage. It signs without asking and is worth nothing anywhere else.</p>
+            <p className="mt-2 text-[0.9375rem] leading-snug text-ink-2">A key made in this browser and kept in its storage. It signs without asking and is worth nothing anywhere else.</p>
             <Button className="mt-4 w-full" onClick={startBurner}>
               Use a burner key
             </Button>
@@ -28,7 +28,7 @@ export function Enter() {
         )}
         <div className="rule py-5">
           <span className="label">Your wallet</span>
-          {wallets.length === 0 && <p className="mt-2 text-[0.9375rem] leading-snug text-bone-2">No wallet extension was found in this browser.</p>}
+          {wallets.length === 0 && <p className="mt-2 text-[0.9375rem] leading-snug text-ink-2">No wallet extension was found in this browser.</p>}
           <div className="mt-4 flex flex-col gap-2">
             {wallets.map((wallet) => (
               <Button key={wallet.adapter.name} look="line" className="w-full justify-between" onClick={() => connect(wallet)}>

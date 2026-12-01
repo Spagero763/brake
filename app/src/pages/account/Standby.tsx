@@ -2,7 +2,7 @@ import type { Cluster } from '@/chain/cluster'
 
 type Stage = 'done' | 'now' | 'next'
 
-const TONE: Record<Stage, string> = { done: 'text-bone-2', now: 'text-bone', next: 'text-bone-3' }
+const TONE: Record<Stage, string> = { done: 'text-ink-2', now: 'text-ink', next: 'text-ink-3' }
 
 function Step({ label, stage, children }: { label: string; stage: Stage; children: string }) {
   return (
@@ -29,7 +29,7 @@ export function Standby({ cluster, ready, down = false }: StandbyProps) {
     <div className="cols gap-y-12 py-[clamp(2.5rem,7vw,6rem)]" role="status">
       <div className="col-span-12 lg:col-span-7">
         <h1 className="display max-w-[11ch] text-[clamp(2.75rem,7.4vw,7.5rem)]">{down && cluster ? `${cluster.name} is not answering.` : 'Reading the chain.'}</h1>
-        <p className="mt-6 max-w-[30rem] leading-relaxed text-bone-2">
+        <p className="mt-6 max-w-[30rem] leading-relaxed text-ink-2">
           {down && cluster
             ? cluster.id === 'local'
               ? 'The local copy is not running. Start it, or choose Devnet above. The page asks again every two seconds.'

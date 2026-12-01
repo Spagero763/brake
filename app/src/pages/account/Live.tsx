@@ -55,7 +55,7 @@ function Page({ choice }: { choice: Choice }) {
           {read && deployed && signer && <Create account={account} signer={signer} />}
           {read && deployed && !cluster.perps && (
             <div className="rule py-6">
-              <p className="max-w-[40rem] leading-relaxed text-bone-2">
+              <p className="max-w-[40rem] leading-relaxed text-ink-2">
                 Perps are not available on {cluster.name}: Jupiter Perps runs on mainnet only, and this page reaches it through the local copy.
               </p>
             </div>

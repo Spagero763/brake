@@ -44,7 +44,7 @@ function figures(preview: TradePreview, snapshot: Snapshot): string | undefined 
 function Line({ label, children, lead = false }: { label: string; children: ReactNode; lead?: boolean }) {
   return (
     <div className="rule flex items-baseline justify-between gap-6 py-3">
-      <dt className="text-[0.9375rem] text-bone-2">{label}</dt>
+      <dt className="text-[0.9375rem] text-ink-2">{label}</dt>
       <dd className={`num text-right ${lead ? 'text-[1.375rem] leading-none' : 'text-[0.9375rem]'}`}>{children}</dd>
     </div>
   )
@@ -71,11 +71,11 @@ function Verdict({ refused, preview, detail }: { refused: Refused | null; previe
     )
   }
   if (!preview) {
-    return <p className="text-[0.9375rem] leading-snug text-bone-2">Enter a size and what you will put in. What you put in is what counts against the limit.</p>
+    return <p className="text-[0.9375rem] leading-snug text-ink-2">Enter a size and what you will put in. What you put in is what counts against the limit.</p>
   }
   const short = preview.short > 0n
   return (
-    <motion.p key={String(short)} className={`origin-left text-[0.9375rem] leading-snug ${short ? 'text-bone-2' : ''}`} {...arrive(-16)}>
+    <motion.p key={String(short)} className={`origin-left text-[0.9375rem] leading-snug ${short ? 'text-ink-2' : ''}`} {...arrive(-16)}>
       {short
         ? `Inside the rules, but the account holds ${usd(preview.short)} less than this needs. Deposit first.`
         : `Inside the rules. It would leave ${usd(preview.room - preview.uses)} of room this week.`}
@@ -131,9 +131,9 @@ export function Ticket({ account, signer, snapshot, onConsider }: TicketProps) {
     <div>
       <div className="flex items-end justify-between gap-6">
         <h2 className="display text-[clamp(1.75rem,2.6vw,2.5rem)] tracking-[-0.035em]">SOL perpetual</h2>
-        <p className="flex items-baseline gap-2.5 text-sm text-bone-2">
+        <p className="flex items-baseline gap-2.5 text-sm text-ink-2">
           Price here
-          <Roll className="num text-[1.0625rem] text-bone" value={usd(venue.price)} />
+          <Roll className="num text-[1.0625rem] text-ink" value={usd(venue.price)} />
         </p>
       </div>
 
@@ -159,7 +159,7 @@ export function Ticket({ account, signer, snapshot, onConsider }: TicketProps) {
         <Button look={refusal ? 'line' : 'solid'} onClick={submit} busy={order.busy} disabled={!preview || (!refusal && preview.short > 0n)}>
           {refusal ? 'Send it anyway' : `Open ${side}`}
         </Button>
-        {refusal && <span className="text-sm text-bone-2">The program will say no. You can watch it.</span>}
+        {refusal && <span className="text-sm text-ink-2">The program will say no. You can watch it.</span>}
       </div>
       <div className="mt-4">
         <Fault message={order.failed} />

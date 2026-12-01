@@ -57,7 +57,7 @@ export function Funds({ account, signer, vault, balance, walletUsdc }: FundsProp
         value={text}
         onChange={setText}
         hint={
-          <button type="button" className="underline decoration-line-2 underline-offset-4 hover:text-bone" onClick={() => setText(String(toNumber(available)))}>
+          <button type="button" className="underline decoration-rule-2 underline-offset-4 hover:text-ink" onClick={() => setText(String(toNumber(available)))}>
             {way === 'in' ? 'The wallet holds' : 'The account holds'} {usd(available)}
           </button>
         }

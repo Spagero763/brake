@@ -46,10 +46,10 @@ function bandMarks(marks: Mark[], days: number, width: number): Mark[] {
 }
 
 const SWATCH = {
-  lost: 'size-2.5 bg-bone',
+  lost: 'size-2.5 bg-ink',
   risk: 'size-2.5 hatch-risk outline outline-1 -outline-offset-1 outline-risk',
   refused: 'h-2.5 w-1 bg-signal',
-  cut: 'h-3 w-1.5 bg-[linear-gradient(var(--color-bone)_0_3px,transparent_3px_5px,rgba(232,227,214,0.42)_5px)]',
+  cut: 'h-3 w-1.5 bg-[linear-gradient(var(--color-ink)_0_3px,transparent_3px_5px,rgba(232,227,214,0.42)_5px)]',
   locked: 'h-1 w-4 bg-signal',
   limit: 'h-0.5 w-4 bg-signal',
 }
@@ -178,18 +178,18 @@ export function Strip({ outcome, pinned, hovered, onPin, onHover }: StripProps) 
             <span className="label">Whole history</span>
             <span className="label text-right">
               <span className="hidden sm:inline">In view </span>
-              <span className="num normal-case tracking-normal text-bone">
+              <span className="num normal-case tracking-normal text-ink">
                 {utcDay(days.start + firstInView * DAY)} to {utcDay(days.start + lastInView * DAY)}
               </span>
             </span>
           </div>
-          <div className="relative cursor-ew-resize touch-none border-b border-line" onPointerDown={steer} onPointerMove={steer} aria-hidden>
+          <div className="relative cursor-ew-resize touch-none border-b border-rule" onPointerDown={steer} onPointerMove={steer} aria-hidden>
             <canvas ref={overview} className="block" />
-            <div className="pointer-events-none absolute inset-y-0 border border-bone" style={{ left: (scroll / width) * view, width: (view / width) * view }} />
+            <div className="pointer-events-none absolute inset-y-0 border border-ink" style={{ left: (scroll / width) * view, width: (view / width) * view }} />
           </div>
           <div className="relative h-5" aria-hidden>
             {bandMarks(marks, days.count, view).map((mark) => (
-              <span key={mark.day} className="label absolute top-0 border-l border-line-2 pl-1.5 pt-1" style={{ left: (mark.day / days.count) * view }}>
+              <span key={mark.day} className="label absolute top-0 border-l border-rule-2 pl-1.5 pt-1" style={{ left: (mark.day / days.count) * view }}>
                 {mark.month === 0 ? mark.year : MONTHS[mark.month]}
               </span>
             ))}
@@ -224,10 +224,10 @@ export function Strip({ outcome, pinned, hovered, onPin, onHover }: StripProps) 
             <span className="label bg-ground pl-2 text-right">
               {cut && (
                 <>
-                  Cut at <span className="num normal-case tracking-normal text-bone">${plural(cut.scale)}</span>,{' '}
+                  Cut at <span className="num normal-case tracking-normal text-ink">${plural(cut.scale)}</span>,{' '}
                 </>
               )}
-              {cut ? 'at' : 'At'} most <span className="num normal-case tracking-normal text-bone">{usdNumber(lanes.realMost)}</span>
+              {cut ? 'at' : 'At'} most <span className="num normal-case tracking-normal text-ink">{usdNumber(lanes.realMost)}</span>
               {times >= 2 && <span className="hidden sm:inline">, {plural(times)} times the limit</span>}
             </span>
           </div>
@@ -241,15 +241,15 @@ export function Strip({ outcome, pinned, hovered, onPin, onHover }: StripProps) 
           <canvas ref={held} className="block" />
           <div className="relative h-6">
             {marks.map((mark, i) => (
-              <span key={mark.day} className="label absolute top-0 border-l border-line-2 pl-1.5 pt-1.5" style={{ left: edge(mark.day) }}>
+              <span key={mark.day} className="label absolute top-0 border-l border-rule-2 pl-1.5 pt-1.5" style={{ left: edge(mark.day) }}>
                 {MONTHS[mark.month]}
                 {(mark.month === 0 || i === 0) && ` ${mark.year}`}
               </span>
             ))}
           </div>
 
-          {hovered !== null && hovered !== pinned && <div className="pointer-events-none absolute bottom-6 border-x border-line-2" style={{ top: FLAG, ...column(hovered) }} />}
-          <div className="pointer-events-none absolute bottom-6 top-0 border-x border-bone" style={column(pinned)}>
+          {hovered !== null && hovered !== pinned && <div className="pointer-events-none absolute bottom-6 border-x border-rule-2" style={{ top: FLAG, ...column(hovered) }} />}
+          <div className="pointer-events-none absolute bottom-6 top-0 border-x border-ink" style={column(pinned)}>
             <span className={`num absolute top-0 whitespace-nowrap bg-ground text-xs leading-none ${flagRight ? 'right-full pr-2' : 'left-full pl-2'}`}>{pinnedDate}</span>
           </div>
         </div>
@@ -264,7 +264,7 @@ export function Strip({ outcome, pinned, hovered, onPin, onHover }: StripProps) 
           </Button>
         </div>
       )}
-      <p className="mt-3 max-w-[52rem] text-sm leading-relaxed text-bone-2">
+      <p className="mt-3 max-w-[52rem] text-sm leading-relaxed text-ink-2">
         {plural(days.count)} days, one column each, in UTC. {touch ? 'Tap a day to see it below.' : 'Point at a day or step with the arrow keys. Click to hold it.'}
         {overflows && (touch ? ' Tap or drag the band above to reach any period.' : ' Drag the band above the strip to move along the history.')}
         {cut &&

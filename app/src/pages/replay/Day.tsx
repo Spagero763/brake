@@ -7,7 +7,7 @@ import { DAY, type Outcome } from './protocol'
 function Line({ label, children, sub = false }: { label: string; children: ReactNode; sub?: boolean }) {
   return (
     <div className={`rule flex items-baseline justify-between gap-6 ${sub ? 'py-2' : 'py-3'}`}>
-      <dt className={`text-[0.9375rem] text-bone-2 ${sub ? 'pl-5' : ''}`}>{label}</dt>
+      <dt className={`text-[0.9375rem] text-ink-2 ${sub ? 'pl-5' : ''}`}>{label}</dt>
       <dd className="num text-right text-[0.9375rem]">{children}</dd>
     </div>
   )
@@ -57,7 +57,7 @@ export function Day({ outcome, day, held, onShowRefused }: DayProps) {
           risk={risk}
           scale={Math.max(rules.weeklyLoss, lost + risk)}
           note={
-            <p className="max-w-[34rem] text-sm text-bone-2">
+            <p className="max-w-[34rem] text-sm text-ink-2">
               Under the limit. Lost counts the seven days that end with this one. At risk is what the open positions held at midnight.
             </p>
           }
@@ -85,7 +85,7 @@ export function Day({ outcome, day, held, onShowRefused }: DayProps) {
         )}
         <Line label="Liquidations">
           {count(days.liquidations[day])}
-          <span className="text-bone-3"> of {count(days.realLiquidations[day])} real</span>
+          <span className="text-ink-3"> of {count(days.realLiquidations[day])} real</span>
         </Line>
         <Line label="Locked">
           <span className={locked > 0 ? 'text-signal' : ''}>{lockWords(locked)}</span>

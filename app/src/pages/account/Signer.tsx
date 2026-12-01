@@ -31,11 +31,11 @@ export function Signer({ account, signer }: { account: Account; signer: Key }) {
   return (
     <>
       <div className="flex items-baseline gap-2.5">
-        <span className="text-sm text-bone-2">{burner ? 'Burner key' : 'Wallet'}</span>
+        <span className="text-sm text-ink-2">{burner ? 'Burner key' : 'Wallet'}</span>
         <span className="num text-sm">{shortKey(signer.publicKey)}</span>
       </div>
       <div className="flex items-baseline gap-2.5">
-        <span className="text-sm text-bone-2">holds</span>
+        <span className="text-sm text-ink-2">holds</span>
         <Roll className="num text-sm" value={usd(account.snapshot?.walletUsdc ?? 0n)} />
       </div>
       {cluster.keeper && (
@@ -46,7 +46,7 @@ export function Signer({ account, signer }: { account: Account; signer: Key }) {
       <Button look="text" onClick={leave}>
         {burner ? 'Forget this key' : 'Disconnect'}
       </Button>
-      {trouble && <span className="basis-full text-sm text-bone-2 lg:text-right">{trouble}</span>}
+      {trouble && <span className="basis-full text-sm text-ink-2 lg:text-right">{trouble}</span>}
     </>
   )
 }

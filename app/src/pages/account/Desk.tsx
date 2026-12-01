@@ -48,8 +48,8 @@ export function Desk({ account, signer, snapshot, vault, now }: DeskProps) {
               Locked for <span className="num">{clock(view.lockSeconds)}</span>. New trades are refused. Closing still works.
             </p>
           ) : (
-            <p className="mt-6 max-w-[34rem] text-[0.9375rem] leading-snug text-bone-2">
-              Account <span className="num text-bone">{shortKey(vault.address)}</span> may lose {usd(view.rules.weeklyLoss)} in any seven days. Lost and at risk count
+            <p className="mt-6 max-w-[34rem] text-[0.9375rem] leading-snug text-ink-2">
+              Account <span className="num text-ink">{shortKey(vault.address)}</span> may lose {usd(view.rules.weeklyLoss)} in any seven days. Lost and at risk count
               together.
             </p>
           )}
@@ -72,9 +72,9 @@ export function Desk({ account, signer, snapshot, vault, now }: DeskProps) {
             refusal={considered?.refusal ?? null}
             note={
               considered && !considered.refusal ? (
-                <p className="text-sm text-bone-2">Dashed: what you are considering. It would take {usdNumber(considered.amount)} of the room.</p>
+                <p className="text-sm text-ink-2">Dashed: what you are considering. It would take {usdNumber(considered.amount)} of the room.</p>
               ) : looser !== null ? (
-                <p className="text-sm text-bone-2">Dotted: the looser limit of {usd(view.queued!.weeklyLoss)}, not in force yet.</p>
+                <p className="text-sm text-ink-2">Dotted: the looser limit of {usd(view.queued!.weeklyLoss)}, not in force yet.</p>
               ) : null
             }
           />
@@ -86,7 +86,7 @@ export function Desk({ account, signer, snapshot, vault, now }: DeskProps) {
           {cluster.perps ? (
             <Ticket account={account} signer={signer} snapshot={live} onConsider={setTrade} />
           ) : (
-            <p className="max-w-[34rem] leading-relaxed text-bone-2">Perps are not available on {cluster.name}: Jupiter Perps runs on mainnet only, and this page reaches it through the local copy.</p>
+            <p className="max-w-[34rem] leading-relaxed text-ink-2">Perps are not available on {cluster.name}: Jupiter Perps runs on mainnet only, and this page reaches it through the local copy.</p>
           )}
         </div>
         <div className="col-span-12 flex flex-col gap-12 lg:col-span-4 lg:col-start-9">
