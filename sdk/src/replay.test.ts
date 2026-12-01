@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { fromJupiterTrades, replay, type Replay, type TradeEvent } from './replay'
+import { check, count } from './replay.checks'
 
 const HOUR = 3_600
 const DAY = 86_400
@@ -35,14 +36,6 @@ const liquidation = (position: string, at: number, size: number, pnl: number, fe
   fill('liquidation', position, at, { size, pnl, fee })
 
 const verdicts = (result: Replay) => result.events.map((e) => e.verdict)
-
-let passed = 0
-
-function check(name: string, run: () => void) {
-  run()
-  passed += 1
-  console.log(`ok  ${name}`)
-}
 
 check('an open that does not fit the room is refused', () => {
   const result = replay([open('a', 0, 150), open('b', HOUR, 100), open('c', 2 * HOUR, 50)], { weeklyLoss: 200 })
@@ -314,4 +307,36 @@ check('rules that the program would reject are rejected', () => {
   assert.deepEqual(replay([], { weeklyLoss: 100 }).days, [])
 })
 
-console.log(`${passed} checks passed`)
+check('locks, day results and counted caveats come back with the totals', () => {
+  const result = replay(
+    [
+      open('a', 0, 100),
+      open('b', HOUR, 50),
+      liquidation('a', 2 * HOUR, 500, -95, 5),
+      open('c', 3 * HOUR, 20),
+      close('b', DAY + HOUR, 55, { size: 250, pnl: 6, fee: 1 }),
+      liquidation('d', DAY + 2 * HOUR, 100, -10, 1),
+    ],
+    { weeklyLoss: 500 },
+  )
+  // the second liquidation lands as the first lock ends, so the two run into one
+  assert.deepEqual(result.locks, [{ from: START + 2 * HOUR, until: START + 50 * HOUR, cause: 'liquidation' }])
+  assert.deepEqual(
+    result.days.map((d) => [d.net, d.realNet, d.liquidations, d.realLiquidations]),
+    [
+      [-100, -100, 1, 1],
+      [-6, -6, 1, 1],
+    ],
+  )
+  assert.deepEqual(result.notes, [
+    { code: 'refused-never-made', count: 1 },
+    { code: 'still-open', count: 1 },
+    { code: 'closes-without-open', count: 1 },
+  ])
+  assert.equal(result.account, undefined)
+})
+
+await import('./replay.phoenix.test')
+await import('./replay-fetch.test')
+
+console.log(`${count()} checks passed`)
