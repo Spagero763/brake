@@ -4,7 +4,13 @@ use anchor_spl::{
     token_interface::{self, Burn, CloseAccount, Mint, TokenAccount, TokenInterface},
 };
 
-use crate::{constants::*, error::BrakeError, instructions::perp::observe, pmamm, state::*};
+use crate::{
+    constants::*,
+    error::BrakeError,
+    instructions::{perp::observe, phoenix::sync_watched},
+    pmamm,
+    state::*,
+};
 
 /// Prediction markets are for the owner only. A market's creator sets its
 /// odds and its outcome, so a second key allowed to bet could move the
@@ -123,8 +129,11 @@ pub fn handle_bet_buy<'info>(ctx: Context<'info, BetSwap<'info>>, args: BetArgs)
     require!(args.amount > 0, BrakeError::ZeroAmount);
 
     let now = Clock::get()?.unix_timestamp;
-    let seen = observe(&a.vault, a.token.amount, &a.authority.key(), ctx.remaining_accounts)?;
-    if a.vault.reconcile(now, &seen) {
+    let authority = a.authority.key();
+    let seen = observe(&a.vault, a.token.amount, &authority, ctx.remaining_accounts)?;
+    let learned = a.vault.reconcile(now, &seen);
+    let locked = sync_watched(&mut a.vault, now, &authority, ctx.remaining_accounts)?;
+    if learned || locked {
         emit!(settled(&a.vault));
         return Ok(());
     }
@@ -143,6 +152,7 @@ pub fn handle_bet_buy<'info>(ctx: Context<'info, BetSwap<'info>>, args: BetArgs)
     a.no.reload()?;
     let paid = seen.balance.checked_sub(a.token.amount).ok_or(BrakeError::Overflow)?;
     require!(paid <= args.amount, BrakeError::WrongAccount);
+    a.vault.keeps_owed(a.token.amount)?;
     a.vault.balance_moved(seen.balance, a.token.amount);
     let bought = if args.yes { a.yes.amount } else { a.no.amount }.saturating_sub(held);
     a.vault.stake(slot, market, args.yes, paid, bought);

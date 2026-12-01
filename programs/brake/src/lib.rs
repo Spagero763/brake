@@ -2,6 +2,7 @@ pub mod constants;
 pub mod error;
 pub mod instructions;
 pub mod jupiter;
+pub mod phoenix;
 pub mod pmamm;
 pub mod state;
 
@@ -39,6 +40,14 @@ pub mod brake {
 
     pub fn pause(ctx: Context<Govern>, until: i64) -> Result<()> {
         handle_pause(ctx, until)
+    }
+
+    pub fn set_share(ctx: Context<Govern>, share_bps: u16) -> Result<()> {
+        handle_set_share(ctx, share_bps)
+    }
+
+    pub fn claim_share(ctx: Context<ClaimShare>) -> Result<()> {
+        handle_claim_share(ctx)
     }
 
     pub fn perp_open<'info>(ctx: Context<'info, PerpRequest<'info>>, args: PerpOpenArgs) -> Result<()> {
@@ -79,5 +88,25 @@ pub mod brake {
 
     pub fn settle<'info>(ctx: Context<'info, Settle<'info>>) -> Result<()> {
         handle_settle(ctx)
+    }
+
+    pub fn phoenix_register(ctx: Context<PhoenixRegister>) -> Result<()> {
+        handle_phoenix_register(ctx)
+    }
+
+    pub fn phoenix_deposit<'info>(ctx: Context<'info, PhoenixDeposit<'info>>, amount: u64) -> Result<()> {
+        handle_phoenix_deposit(ctx, amount)
+    }
+
+    pub fn phoenix_order<'info>(ctx: Context<'info, PhoenixOrder<'info>>, args: PhoenixOrderArgs) -> Result<()> {
+        handle_phoenix_order(ctx, args)
+    }
+
+    pub fn phoenix_withdraw<'info>(ctx: Context<'info, PhoenixWithdraw<'info>>, amount: u64) -> Result<()> {
+        handle_phoenix_withdraw(ctx, amount)
+    }
+
+    pub fn phoenix_sync(ctx: Context<PhoenixSync>) -> Result<()> {
+        handle_phoenix_sync(ctx)
     }
 }

@@ -15,6 +15,13 @@ pub const MAX_PERPS: usize = 6;
 
 pub const MAX_BETS: usize = 4;
 
+/// Positions the vault keeps track of in its Phoenix account.
+pub const MAX_PHOENIX: usize = 4;
+
+/// A share of 10_000 is all of it.
+#[constant]
+pub const SHARE_ONE: u16 = 10_000;
+
 #[constant]
 pub const LOOSEN_DELAY: i64 = 72 * 3_600;
 

@@ -44,4 +44,28 @@ pub enum BrakeError {
     Overflow,
     #[msg("the token must have six decimals")]
     InvalidMint,
+    #[msg("the vault has no Phoenix account")]
+    NoPhoenixAccount,
+    #[msg("not a Phoenix account only this vault's authority can trade and withdraw from")]
+    InvalidPhoenixAccount,
+    #[msg("the Phoenix account can only be set again while nothing of the vault's is in it")]
+    PhoenixInUse,
+    #[msg("Phoenix has not activated the account, and only Phoenix can")]
+    PhoenixFrozen,
+    #[msg("the Phoenix account cannot be read; reducing and withdrawing are still allowed")]
+    PhoenixUnreadable,
+    #[msg("winnings in the Phoenix account must come back to the vault before more is put at risk")]
+    PhoenixExcess,
+    #[msg("Phoenix did not pay the withdrawal at once; ask for less or ask again later")]
+    WithdrawQueued,
+    #[msg("a reduce-only order may only shrink positions")]
+    NotReducing,
+    #[msg("a share is at most 10000 and needs a second key")]
+    InvalidShare,
+    #[msg("the share cannot be lowered or the key replaced while the vault has anything in Phoenix")]
+    ShareLocked,
+    #[msg("the second key must be paid its accrued share first")]
+    ShareOwed,
+    #[msg("this would take the vault below what it owes the second key")]
+    ShareReserved,
 }

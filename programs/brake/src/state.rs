@@ -45,6 +45,93 @@ pub struct Bet {
     pub no: u64,
 }
 
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, PartialEq, Eq, Debug, InitSpace)]
+pub struct PhoenixPosition {
+    pub asset: u64,
+    pub base: i64,
+    /// What the position cost to enter, signed against `base`.
+    pub quote: i64,
+    /// Funding Phoenix has settled on the position since it was opened.
+    pub funding: i64,
+}
+
+impl PhoenixPosition {
+    pub fn open(&self) -> bool {
+        self.base != 0 || self.quote != 0
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.asset == other.asset && self.base == other.base && self.quote == other.quote
+    }
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, PartialEq, Eq, Debug, InitSpace)]
+pub struct Phoenix {
+    /// The vault's trader account at Phoenix. None until one is registered.
+    pub trader: Pubkey,
+    /// Where the authority holds the token Phoenix takes as collateral, on its way in and out.
+    pub token: Pubkey,
+    /// Moved in and not yet returned or written off. Counted in `at_risk`.
+    pub reserved: u64,
+    /// What this program can account for of the collateral in the trader account: what it moved
+    /// in, less what it took out, plus what its own calls and the positions' funding changed.
+    /// Anyone can add collateral to the account, and nothing above this is ever counted.
+    pub book: u64,
+    /// What the account held when it was last written off and has not left it since. Whose it
+    /// is can no longer be told, so all of it stays in `at_risk` until it is out.
+    pub held: u64,
+    /// The positions as this program last left them.
+    pub positions: [PhoenixPosition; MAX_PHOENIX],
+    /// The account could not be read the last time this program looked. Calls may have gone
+    /// out unread since, so nothing it shows when it can be read again is taken on trust.
+    pub blind: bool,
+}
+
+impl Phoenix {
+    pub fn registered(&self) -> bool {
+        self.trader != Pubkey::default()
+    }
+}
+
+/// The trader account at the moment an instruction reads it.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct PhoenixSeen {
+    pub collateral: i64,
+    pub flags: u32,
+    /// Open positions in order of asset.
+    pub positions: [PhoenixPosition; MAX_PHOENIX],
+    /// More positions are open than the vault keeps track of.
+    pub crowded: bool,
+}
+
+impl PhoenixSeen {
+    /// Whether every position in `after` is one of these, on the same side and no larger.
+    pub fn reduced_to(&self, after: &PhoenixSeen) -> bool {
+        !after.crowded
+            && after.positions.iter().filter(|p| p.open()).all(|p| {
+                self.positions.iter().any(|was| {
+                    was.asset == p.asset
+                        && was.open()
+                        && (was.base > 0) == (p.base > 0)
+                        && p.base.unsigned_abs() <= was.base.unsigned_abs()
+                })
+            })
+    }
+}
+
+/// A second key can be given a share of what its trading on Phoenix brings home.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default, PartialEq, Eq, Debug, InitSpace)]
+pub struct Funded {
+    pub share_bps: u16,
+    /// Share accrued and not yet paid. No instruction takes the token balance below it.
+    pub owed: u64,
+    /// What Phoenix has returned, as counted, less what was sent. Money still there counts as
+    /// nothing, so a gain is only a gain once the stake that made it is home too.
+    pub banked: i64,
+    /// The most `banked` has been. A share accrues on a rise above it.
+    pub high: i64,
+}
+
 pub const PENDING_NONE: u8 = 0;
 pub const PENDING_OPEN: u8 = 1;
 pub const PENDING_CLOSE: u8 = 2;
@@ -125,6 +212,9 @@ pub struct Vault {
     pub pending: Pending,
     pub perps: [Perp; MAX_PERPS],
     pub bets: [Bet; MAX_BETS],
+
+    pub phoenix: Phoenix,
+    pub funded: Funded,
 }
 
 impl Vault {
@@ -178,6 +268,18 @@ impl Vault {
             let mark = self.pending.mark as i128 + after as i128 - before as i128;
             self.pending.mark = mark.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
         }
+    }
+
+    /// How many Jupiter accounts an instruction that reconciles must be shown.
+    pub fn watched(&self) -> usize {
+        let open = self.perps.iter().filter(|p| p.cost > 0).count();
+        open + usize::from(self.pending.kind != PENDING_NONE)
+    }
+
+    /// Whatever the vault owes its second key stays in its token account.
+    pub fn keeps_owed(&self, balance: u64) -> Result<()> {
+        require!(balance >= self.funded.owed, BrakeError::ShareReserved);
+        Ok(())
     }
 
     pub fn slot_of(&self, position: &Pubkey) -> Option<usize> {
@@ -317,6 +419,197 @@ impl Vault {
         self.locked_until = self.locked_until.max(now + WIPEOUT_LOCK);
     }
 
+    /// Nothing of the vault's is in Phoenix, so nothing there is still to be won, lost or shared.
+    pub fn phoenix_idle(&self) -> bool {
+        self.phoenix.book == 0 && self.phoenix.reserved == 0 && self.phoenix.positions.iter().all(|p| !p.open())
+    }
+
+    /// Whatever the book has fallen below what was reserved is lost.
+    fn phoenix_reckon(&mut self) {
+        let lost = self.phoenix.reserved.saturating_sub(self.phoenix.book);
+        if lost > 0 {
+            self.book_loss(lost);
+            self.phoenix.reserved -= lost;
+            self.at_risk = self.at_risk.saturating_sub(lost);
+        }
+    }
+
+    /// Lets go of part of what is held: because it is gone, which is a loss, or because it came
+    /// home.
+    fn phoenix_let_go(&mut self, amount: u64, lost: bool) {
+        let amount = amount.min(self.phoenix.held);
+        if lost {
+            self.book_loss(amount);
+        }
+        self.phoenix.held -= amount;
+        self.at_risk = self.at_risk.saturating_sub(amount);
+    }
+
+    /// Moves the book by the account's own result. A loss the book cannot cover comes out of
+    /// what is held, before it comes out of anything a stranger put there.
+    fn phoenix_result(&mut self, result: i128) {
+        let book = self.phoenix.book as i128 + result;
+        self.phoenix.book = u64::try_from(book.max(0)).unwrap_or(u64::MAX);
+        if book < 0 {
+            self.phoenix_let_go(u64::try_from(-book).unwrap_or(u64::MAX), true);
+        }
+    }
+
+    /// The book, and then what is held, can be no more than the account has.
+    fn phoenix_fit(&mut self, seen: &PhoenixSeen) {
+        let there = seen.collateral.max(0) as u64;
+        self.phoenix.book = self.phoenix.book.min(there);
+        self.phoenix_reckon();
+        self.phoenix_let_go(self.phoenix.held.saturating_sub(there - self.phoenix.book), true);
+    }
+
+    /// Stops counting anything in the account, when what is left of the vault's in it cannot be
+    /// told. Everything counted there is booked as lost. Whatever the account still has is then
+    /// held at risk until it leaves: written off, it could otherwise sit out the window as
+    /// margin and be lost a second time.
+    fn phoenix_write_off(&mut self, seen: Option<&PhoenixSeen>) {
+        let Phoenix { reserved, book, held, .. } = self.phoenix;
+        let counted = reserved.saturating_add(held);
+        self.book_loss(counted);
+        let left = match seen {
+            Some(seen) => seen.collateral.max(0) as u64,
+            None => held.saturating_add(book),
+        };
+        self.at_risk = self.at_risk.saturating_sub(counted).saturating_add(left);
+        self.phoenix.held = left;
+        self.phoenix.reserved = 0;
+        self.phoenix.book = 0;
+    }
+
+    /// Brings the Phoenix book in line with what happened to the trader account outside this
+    /// program's calls. `None` is an account that cannot be read. Returns true if it locked, in
+    /// which case an instruction that adds risk must stop and let that be saved.
+    pub fn phoenix_sync(&mut self, now: i64, seen: Option<&PhoenixSeen>) -> bool {
+        if !self.phoenix.registered() {
+            return false;
+        }
+        self.refresh(now);
+        let blind = std::mem::replace(&mut self.phoenix.blind, seen.is_none());
+        let kept = self.phoenix.positions;
+        let moved = |s: &PhoenixSeen| s.crowded || s.positions.iter().zip(&kept).any(|(shown, was)| !shown.same(was));
+        let Some(shown) = seen.filter(|s| !blind && !moved(s)) else {
+            // Only this program can trade the account, so a position that is gone or different
+            // was liquidated, taken over, closed against another trader or settled with its
+            // market. The account does not say at what price and its balance can be topped up,
+            // so nothing in it is counted any more. An account that cannot be read keeps the
+            // positions it was last seen with, so that the vault does not pass for one with
+            // nothing there, and once it can be read again the worst is assumed of the time
+            // it could not.
+            let news = match seen {
+                Some(seen) => blind || self.phoenix.book > 0 || kept.iter().zip(&seen.positions).any(|(was, shown)| !shown.same(was)),
+                None => self.phoenix.book > 0,
+            };
+            if news {
+                self.phoenix_write_off(seen);
+                self.lock(now);
+            }
+            if let Some(seen) = seen {
+                self.phoenix.positions = seen.positions;
+                self.phoenix_fit(seen);
+            }
+            return news;
+        };
+        // Funding is settled by whoever touches the account next, a stranger included. Phoenix
+        // keeps the running total on the position itself, where nobody can add to it.
+        let mut funding = 0;
+        for (was, is) in self.phoenix.positions.iter_mut().zip(&shown.positions) {
+            funding += is.funding as i128 - was.funding as i128;
+            was.funding = is.funding;
+        }
+        self.phoenix_result(funding);
+        self.phoenix_fit(shown);
+        false
+    }
+
+    /// Books one of this program's own Phoenix calls. `sent` went in and `paid` came out during
+    /// it; whatever else the collateral moved by is the account's own result: realised profit
+    /// and loss, fees and funding. Money coming out first pays down what was put in, and counts
+    /// at most up to the book. If anything but positions changed in the account (`clean` is
+    /// false), its result cannot be told from somebody else's collateral, and it is written off.
+    pub fn phoenix_booked(&mut self, before: &PhoenixSeen, after: &PhoenixSeen, sent: u64, paid: u64, clean: bool) {
+        self.phoenix.reserved = self.phoenix.reserved.saturating_add(sent);
+        self.at_risk = self.at_risk.saturating_add(sent);
+        let mut counted = 0;
+        if clean {
+            self.phoenix_result(after.collateral as i128 - before.collateral as i128 + paid as i128);
+            counted = paid.min(self.phoenix.book);
+            let recovered = counted.min(self.phoenix.reserved);
+            self.phoenix.reserved -= recovered;
+            self.at_risk = self.at_risk.saturating_sub(recovered);
+            self.phoenix.book -= counted;
+            self.phoenix_let_go(paid - counted, false);
+            self.phoenix_fit(after);
+        } else {
+            self.phoenix_write_off(Some(after));
+        }
+        self.phoenix.positions = after.positions;
+        self.bank(counted as i128 - sent as i128);
+    }
+
+    /// Raising the share is instant. Lowering it takes from the second key, so it waits until
+    /// nothing of the vault's is in Phoenix: by then the share of every gain has accrued at the
+    /// old rate, and what has accrued cannot be touched.
+    pub fn change_share(&mut self, share_bps: u16) -> Result<()> {
+        require!(share_bps <= SHARE_ONE, BrakeError::InvalidShare);
+        require!(share_bps == 0 || self.trader != self.owner, BrakeError::InvalidShare);
+        require!(share_bps >= self.funded.share_bps || self.phoenix_idle(), BrakeError::ShareLocked);
+        self.funded.share_bps = share_bps;
+        Ok(())
+    }
+
+    /// Instant while the key has no share. A key with a share has a claim on what its trading
+    /// brings home, so it is replaced only once the vault has nothing left in Phoenix, which
+    /// means every gain has been counted, and once it has been paid.
+    pub fn replace_trader(&mut self, trader: Pubkey) -> Result<()> {
+        if trader == self.trader {
+            return Ok(());
+        }
+        require!(self.funded.owed == 0, BrakeError::ShareOwed);
+        require!(self.funded.share_bps == 0 || self.phoenix_idle(), BrakeError::ShareLocked);
+        self.trader = trader;
+        self.funded = Funded::default();
+        Ok(())
+    }
+
+    /// The share is reckoned on cash: a rise of what has come home above the most it has been.
+    fn bank(&mut self, moved: i128) {
+        let banked = self.funded.banked as i128 + moved;
+        self.funded.banked = banked.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+        let above = self.funded.banked as i128 - self.funded.high as i128;
+        if above > 0 {
+            let share = above as u128 * self.funded.share_bps as u128 / SHARE_ONE as u128;
+            self.funded.owed = self.funded.owed.saturating_add(u64::try_from(share).unwrap_or(u64::MAX));
+            self.funded.high = self.funded.banked;
+        }
+    }
+
+    /// Winnings left in the account back whatever is opened next. So before risk is added there,
+    /// everything in the book has to fit under the limit, and is then counted in full.
+    pub fn phoenix_cover(&mut self) -> Result<()> {
+        let extra = self.phoenix.book.saturating_sub(self.phoenix.reserved);
+        require!(extra <= self.room(), BrakeError::PhoenixExcess);
+        self.phoenix.reserved += extra;
+        self.at_risk = self.at_risk.saturating_add(extra);
+        Ok(())
+    }
+
+    /// What the open positions cost to enter may not exceed the cap times the book. Collateral
+    /// anyone else put in the account backs nothing.
+    pub fn check_phoenix_leverage(&self, seen: &PhoenixSeen) -> Result<()> {
+        require!(!seen.crowded, BrakeError::NoFreeSlot);
+        let entered: u128 = seen.positions.iter().map(|p| p.quote.unsigned_abs() as u128).sum();
+        require!(
+            entered * LEVERAGE_ONE as u128 <= self.phoenix.book as u128 * self.rules.max_leverage_bps as u128,
+            BrakeError::OverLeverage
+        );
+        Ok(())
+    }
+
     /// Brings the books in line with what happened outside this program: a
     /// keeper executing or refunding a request, or a liquidation. Returns true
     /// if anything was learned, in which case the caller must stop and let the
@@ -434,4 +727,22 @@ pub struct Settled {
     pub lost: u64,
     pub at_risk: u64,
     pub locked_until: i64,
+}
+
+#[event]
+pub struct PhoenixBooked {
+    pub vault: Pubkey,
+    pub collateral: i64,
+    pub book: u64,
+    pub reserved: u64,
+    pub lost: u64,
+    pub at_risk: u64,
+    pub owed: u64,
+}
+
+#[event]
+pub struct SharePaid {
+    pub vault: Pubkey,
+    pub trader: Pubkey,
+    pub amount: u64,
 }

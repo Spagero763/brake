@@ -4,7 +4,7 @@ use anchor_spl::{
     token_interface::{Mint, TokenAccount, TokenInterface},
 };
 
-use crate::{constants::*, error::BrakeError, jupiter, state::*};
+use crate::{constants::*, error::BrakeError, instructions::phoenix::sync_watched, jupiter, state::*};
 
 /// Reads the positions of every open slot, in slot order, followed by the
 /// pending request account when there is one.
@@ -142,10 +142,17 @@ pub fn handle_perp_open<'info>(ctx: Context<'info, PerpRequest<'info>>, args: Pe
     require!(args.collateral > 0 && args.size_usd > 0, BrakeError::ZeroAmount);
     require!(args.side == jupiter::LONG || args.side == jupiter::SHORT, BrakeError::InvalidSide);
 
+    // The share is reckoned on Phoenix alone, where a result can be measured to the unit. A key
+    // with a share could otherwise park the losing leg of a hedge here and be paid on the other.
+    let owner = a.signer.key() == a.vault.owner;
+    require!(owner || a.vault.funded.share_bps == 0, BrakeError::NotAuthorised);
+
     let now = Clock::get()?.unix_timestamp;
     let authority = a.authority.key();
     let seen = observe(&a.vault, a.token.amount, &authority, ctx.remaining_accounts)?;
-    if a.vault.reconcile(now, &seen) {
+    let learned = a.vault.reconcile(now, &seen);
+    let locked = sync_watched(&mut a.vault, now, &authority, ctx.remaining_accounts)?;
+    if learned || locked {
         // something happened outside; save it and let the caller ask again
         emit!(a.settled());
         return Ok(());
@@ -184,6 +191,7 @@ pub fn handle_perp_open<'info>(ctx: Context<'info, PerpRequest<'info>>, args: Pe
 
     a.token.reload()?;
     require!(seen.balance.checked_sub(a.token.amount) == Some(args.collateral), BrakeError::WrongAccount);
+    a.vault.keeps_owed(a.token.amount)?;
 
     a.vault.put_at_risk(slot, position, args.collateral);
     a.vault.pending = Pending {

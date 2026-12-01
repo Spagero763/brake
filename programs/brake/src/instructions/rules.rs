@@ -30,8 +30,11 @@ pub fn handle_set_rules(ctx: Context<Govern>, rules: Rules) -> Result<()> {
 }
 
 pub fn handle_set_trader(ctx: Context<Govern>, trader: Pubkey) -> Result<()> {
-    ctx.accounts.vault.trader = trader;
-    Ok(())
+    ctx.accounts.vault.replace_trader(trader)
+}
+
+pub fn handle_set_share(ctx: Context<Govern>, share_bps: u16) -> Result<()> {
+    ctx.accounts.vault.change_share(share_bps)
 }
 
 pub fn handle_pause(ctx: Context<Govern>, until: i64) -> Result<()> {

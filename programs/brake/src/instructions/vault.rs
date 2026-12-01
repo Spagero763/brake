@@ -151,7 +151,66 @@ pub fn handle_withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
         a.mint.decimals,
     )?;
     a.token.reload()?;
+    a.vault.keeps_owed(a.token.amount)?;
     a.vault.balance_moved(before, a.token.amount);
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct ClaimShare<'info> {
+    pub signer: Signer<'info>,
+    #[account(
+        mut,
+        seeds = [VAULT_SEED, vault.owner.as_ref()],
+        bump = vault.bump,
+        has_one = token @ BrakeError::WrongAccount,
+        has_one = mint @ BrakeError::WrongAccount,
+    )]
+    pub vault: Box<Account<'info, Vault>>,
+    /// CHECK: seeds
+    #[account(seeds = [AUTHORITY_SEED, vault.key().as_ref()], bump = vault.authority_bump)]
+    pub authority: UncheckedAccount<'info>,
+    #[account(mut)]
+    pub token: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub mint: Box<InterfaceAccount<'info, Mint>>,
+    #[account(
+        mut,
+        token::mint = mint,
+        token::authority = vault.trader,
+        token::token_program = token_program,
+    )]
+    pub destination: Box<InterfaceAccount<'info, TokenAccount>>,
+    pub token_program: Interface<'info, TokenInterface>,
+}
+
+/// Pays the second key everything it has accrued, to an account it owns. Either key may send
+/// it, so the owner can settle up before replacing the key.
+pub fn handle_claim_share(ctx: Context<ClaimShare>) -> Result<()> {
+    let a = ctx.accounts;
+    require!(a.vault.may_trade(&a.signer.key()), BrakeError::NotAuthorised);
+    let amount = a.vault.funded.owed;
+    require!(amount > 0, BrakeError::ZeroAmount);
+    let before = a.token.amount;
+    let vault_key = a.vault.key();
+    let signer: &[&[u8]] = &[AUTHORITY_SEED, vault_key.as_ref(), &[a.vault.authority_bump]];
+    token_interface::transfer_checked(
+        CpiContext::new_with_signer(
+            a.token_program.key(),
+            TransferChecked {
+                from: a.token.to_account_info(),
+                mint: a.mint.to_account_info(),
+                to: a.destination.to_account_info(),
+                authority: a.authority.to_account_info(),
+            },
+            &[signer],
+        ),
+        amount,
+        a.mint.decimals,
+    )?;
+    a.token.reload()?;
+    a.vault.funded.owed = 0;
+    a.vault.balance_moved(before, a.token.amount);
+    emit!(SharePaid { vault: vault_key, trader: a.vault.trader, amount });
     Ok(())
 }
 
