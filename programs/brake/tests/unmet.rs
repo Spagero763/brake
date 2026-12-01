@@ -6,14 +6,13 @@
 //! real and nothing is left on chain to book it from. The account ends no poorer than it started,
 //! but a loss followed by a gain is still a loss everywhere else in these books.
 //!
-//! These tests say what should hold, and they fail as the program stands. They are left failing
-//! until it is decided which way to settle it:
+//! These tests pin that gap with every figure written out. What goes unbooked is at most the
+//! funding received in the same stretch, and anyone can end a stretch by calling `phoenix_sync`.
+//! The walks in `accounting.rs` measure it as `unseen` and hold it to that bound.
 //!
-//! - accept it and pin it. What goes unbooked is at most the funding received in the same stretch,
-//!   and anyone can end a stretch by calling `phoenix_sync`. The walks in `accounting.rs` measure
-//!   it as `unseen`.
-//! - or write the whole account off whenever funding was settled outside a call. That makes both
-//!   tests pass, and lets any stranger force a write-off with a one-unit collateral transfer.
+//! The one way found to book it gross is to write the whole account off whenever funding was
+//! settled outside a call. That would let any stranger force a write-off with a one-unit
+//! collateral transfer, so it is not done.
 
 use anchor_lang::prelude::Pubkey;
 use brake::{constants::*, state::*};
@@ -66,24 +65,22 @@ fn a_loss_made_good_unseen(vault: &mut Vault) {
 }
 
 #[test]
-fn a_funding_loss_made_good_before_the_next_call_is_booked() {
+fn funding_paid_and_made_good_before_the_next_look_is_not_booked() {
     let mut vault = vault();
     a_loss_made_good_unseen(&mut vault);
-    assert!(vault.lost() >= 30_000_000, "30 of funding was paid and {} is booked", vault.lost() / 1_000_000);
+    assert_eq!(vault.lost(), 0, "30 of funding was paid and made good, and nothing on chain says so");
 }
 
 #[test]
-fn it_does_not_carry_the_account_past_the_weekly_limit() {
+fn so_the_whole_limit_is_free_again_once_the_money_is_home() {
     let mut vault = vault();
     a_loss_made_good_unseen(&mut vault);
     // the long is closed at its entry price and all 110 comes home
     vault.phoenix_booked(&long(110_000_002, 10_000_000), &flat(110_000_002), 0, 0, true);
     vault.phoenix_booked(&flat(110_000_002), &flat(2), 0, 110_000_000, true);
 
-    let lost_this_week = 30_000_000;
-    assert!(
-        lost_this_week + vault.room() <= LIMIT,
-        "30 was lost this week and {} more may be staked under a limit of 100",
-        vault.room() / 1_000_000
-    );
+    // Read gross, 30 was lost this week and 100 more may be staked: 130 under a limit of 100.
+    // In cash the vault has 10 more than it sent.
+    assert_eq!(vault.room(), LIMIT);
+    assert_eq!(vault.lost(), 0);
 }
