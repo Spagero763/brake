@@ -48,7 +48,7 @@ pub enum BrakeError {
     NoPhoenixAccount,
     #[msg("not a Phoenix account only this vault's authority can trade and withdraw from")]
     InvalidPhoenixAccount,
-    #[msg("the Phoenix account can only be set again while nothing of the vault's is in it")]
+    #[msg("the Phoenix account can only be registered again once it is empty")]
     PhoenixInUse,
     #[msg("Phoenix has not activated the account, and only Phoenix can")]
     PhoenixFrozen,
@@ -62,10 +62,12 @@ pub enum BrakeError {
     NotReducing,
     #[msg("a share is at most 10000 and needs a second key")]
     InvalidShare,
-    #[msg("the share cannot be lowered or the key replaced while the vault has anything in Phoenix")]
+    #[msg("a share cannot be started or lowered, nor a key with a share replaced, while the vault has anything in Phoenix")]
     ShareLocked,
     #[msg("the second key must be paid its accrued share first")]
     ShareOwed,
     #[msg("this would take the vault below what it owes the second key")]
     ShareReserved,
+    #[msg("the Phoenix account lost more than the vault had in it, or was written off; bring everything in it home before more is put at risk there")]
+    PhoenixOverdrawn,
 }

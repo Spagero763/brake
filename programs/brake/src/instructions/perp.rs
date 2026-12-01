@@ -149,9 +149,10 @@ pub fn handle_perp_open<'info>(ctx: Context<'info, PerpRequest<'info>>, args: Pe
 
     let now = Clock::get()?.unix_timestamp;
     let authority = a.authority.key();
+    let watched = a.vault.watched();
     let seen = observe(&a.vault, a.token.amount, &authority, ctx.remaining_accounts)?;
     let learned = a.vault.reconcile(now, &seen);
-    let locked = sync_watched(&mut a.vault, now, &authority, ctx.remaining_accounts)?;
+    let locked = sync_watched(&mut a.vault, now, &authority, ctx.remaining_accounts.get(watched))?;
     if learned || locked {
         // something happened outside; save it and let the caller ask again
         emit!(a.settled());

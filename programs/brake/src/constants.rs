@@ -18,6 +18,10 @@ pub const MAX_BETS: usize = 4;
 /// Positions the vault keeps track of in its Phoenix account.
 pub const MAX_PHOENIX: usize = 4;
 
+/// What somebody else's collateral bore in a Phoenix account that was written off. No figure
+/// exists for it, and no gain is large enough to make it good.
+pub const BORNE_UNKNOWN: u64 = u64::MAX;
+
 /// A share of 10_000 is all of it.
 #[constant]
 pub const SHARE_ONE: u16 = 10_000;
