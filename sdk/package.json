@@ -8,7 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./idl": "./src/idl/brake.json",
-    "./replay": "./src/replay.ts"
+    "./replay": "./src/replay.ts",
+    "./replay-fetch": "./src/replay-fetch.ts"
   },
   "files": [
     "src"
