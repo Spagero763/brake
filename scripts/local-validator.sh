@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOCAL="$ROOT/.local"
 JUPITER="$ROOT/programs/brake/tests/fixtures/jupiter"
 PREDICT="$ROOT/programs/brake/tests/fixtures/predict"
+PHOENIX_FILES="$ROOT/programs/brake/tests/fixtures/phoenix"
 
 RPC_PORT=${RPC_PORT:-8799}
 FAUCET_PORT=${FAUCET_PORT:-9799}
@@ -16,8 +17,24 @@ PERPS=PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu
 ORACLE=DoVEsk76QybCEHQGzkvYPWLQu9gzNoZZZt3TPiL597e
 PM_AMM=GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y
 METADATA=metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s
+PHOENIX=EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih
+EMBER=EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy
 
-for file in "$JUPITER/perps.so" "$JUPITER/manifest.txt" "$PREDICT/pm_amm.so" "$PREDICT/token_metadata.so"; do
+# Phoenix and Brake are in the bytecode format mainnet runs now (SBPF v3).
+# Validators before release 4 answer every call to them "Program is not deployed".
+VALIDATOR=${BRAKE_VALIDATOR:-$HOME/agave-4.4.2/solana-release/bin/solana-test-validator}
+[ -x "$VALIDATOR" ] || VALIDATOR=$(command -v solana-test-validator || true)
+if [ -z "$VALIDATOR" ]; then
+  echo "no solana-test-validator found: install Agave 4.4.2 and set BRAKE_VALIDATOR to its solana-test-validator" >&2
+  exit 1
+fi
+VERSION=$("$VALIDATOR" --version | cut -d" " -f2)
+if [ "${VERSION%%.*}" -lt 4 ]; then
+  echo "$VALIDATOR is release $VERSION, which cannot run SBPF v3 programs: install Agave 4.4.2 and set BRAKE_VALIDATOR to its solana-test-validator" >&2
+  exit 1
+fi
+
+for file in "$JUPITER/perps.so" "$JUPITER/manifest.txt" "$PREDICT/pm_amm.so" "$PREDICT/token_metadata.so" "$PHOENIX_FILES/eternal.so" "$PHOENIX_FILES/ember.so" "$PHOENIX_FILES/localnet.json"; do
   if [ ! -f "$file" ]; then
     echo "missing $file: run pnpm fixtures first" >&2
     exit 1
@@ -35,17 +52,16 @@ fi
 build() {
   local name=$1
   shift
-  if ! cargo build-sbf "$@" --sbf-out-dir "$LOCAL/$name" > "$LOCAL/$name-build.log" 2>&1; then
+  if ! "$@" > "$LOCAL/$name-build.log" 2>&1; then
     cat "$LOCAL/$name-build.log" >&2
     exit 1
   fi
 }
 
-# anchor builds the program in a newer bytecode format than this validator
-# release runs, so the chain gets its own build in the original format
+# the chain runs target/deploy/brake.so, the file the tests load
 echo "building the program and the price stand-in for the local chain (slow the first time)"
-build brake --manifest-path "$ROOT/programs/brake/Cargo.toml" --arch v0
-build price-stub --manifest-path "$ROOT/local/price-stub/Cargo.toml"
+(cd "$ROOT" && build brake anchor build --ignore-keys --no-idl)
+build price-stub cargo build-sbf --manifest-path "$ROOT/local/price-stub/Cargo.toml" --sbf-out-dir "$LOCAL/price-stub"
 
 # Writes the copy of the perps program that answers to the local keeper, and
 # the fixture accounts as genesis files. Prints the local keeper's address.
@@ -112,14 +128,17 @@ Brake local chain. This is a copy for development, not mainnet.
   - prices are written by hand through a stand-in program at the oracle address
   - USDC is the mainnet mint account with the local key as its mint authority
   - the prediction market and token metadata programs are unmodified dumps
-  - Brake is built from this repo in the bytecode format this validator runs
+  - Phoenix and Ember are unmodified dumps; the keeper builds an exchange on
+    them from Phoenix's published test setup, signed by that file's test keys
+  - Brake is the build in target/deploy, the one the tests run
 
-RPC     http://127.0.0.1:$RPC_PORT
-ledger  $LOCAL/ledger
+RPC        http://127.0.0.1:$RPC_PORT
+ledger     $LOCAL/ledger
+validator  $VALIDATOR ($VERSION)
 
 EOF
 
-exec solana-test-validator --reset --quiet \
+exec "$VALIDATOR" --reset --quiet \
   --ledger "$LOCAL/ledger" \
   --mint "$KEEPER" \
   --rpc-port "$RPC_PORT" \
@@ -127,8 +146,10 @@ exec solana-test-validator --reset --quiet \
   --gossip-port "$GOSSIP_PORT" \
   --dynamic-port-range "$PORT_RANGE" \
   --account-dir "$LOCAL/accounts" \
-  --bpf-program "$BRAKE" "$LOCAL/brake/brake.so" \
+  --bpf-program "$BRAKE" "$ROOT/target/deploy/brake.so" \
   --bpf-program "$PERPS" "$LOCAL/perps-local.so" \
   --bpf-program "$ORACLE" "$LOCAL/price-stub/price_stub.so" \
   --bpf-program "$PM_AMM" "$PREDICT/pm_amm.so" \
-  --bpf-program "$METADATA" "$PREDICT/token_metadata.so"
+  --bpf-program "$METADATA" "$PREDICT/token_metadata.so" \
+  --bpf-program "$PHOENIX" "$PHOENIX_FILES/eternal.so" \
+  --bpf-program "$EMBER" "$PHOENIX_FILES/ember.so"

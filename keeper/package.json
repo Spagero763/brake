@@ -5,7 +5,7 @@
   "scripts": {
     "start": "tsx src/keeper.ts",
     "cli": "tsx src/cli.ts",
-    "e2e": "tsx src/e2e.ts",
+    "e2e": "tsx src/e2e.ts && tsx src/e2e-phoenix.ts",
     "test:replay": "tsx ../sdk/src/replay.test.ts",
     "typecheck": "tsc -p ."
   },
