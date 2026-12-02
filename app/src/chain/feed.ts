@@ -58,7 +58,12 @@ function phoenixLines(before: Snapshot, after: Snapshot, lostMore: bigint, say: 
 
   const wrote = after.vault!.lockedUntil > before.vault!.lockedUntil && now.reserved === 0n && now.book === 0n
   if (wrote) {
-    say(`The Phoenix position was changed from outside the program. ${usd(lostMore)} is written off as lost.`, 'signal')
+    say(
+      lostMore > 0n
+        ? `The Phoenix position was changed from outside the program. ${usd(lostMore)} is written off as lost.`
+        : 'The Phoenix position was changed from outside the program again. Nothing more is booked: the stake was written off once.',
+      'signal',
+    )
     if (now.held > 0n) say(`${usd(now.held)} is still in the Phoenix account. It counts as at risk until it is brought home.`, 'risk')
     return true
   }
