@@ -120,7 +120,7 @@ Phoenix perps is an order book with cross margin. A trader has one account there
 
 **A withdrawal Phoenix queues.** When Phoenix's shared withdrawal budget is short it does not refuse a withdrawal. It queues it, and pays it later through the authority's token account, which anyone can send to, with no call into the program. The program refuses that with `WithdrawQueued`, which undoes the request, so the state never exists.
 
-**Compute.** Measured in the tests, on an exchange that is nearly empty, and moving by a few hundred units from run to run with the keys: 74,000 units for an order that adds risk with two Jupiter positions to reconcile, of which 31,624 are the program's own; 76,208 for a reduce-only order; 49,469 for a deposit; 70,970 for a withdrawal, which now reads the leverage cap; 11,828 for a sync; between 53,860 and 71,860 to register, which derives two addresses. Phoenix's own share is far higher on mainnet for an order, about 166,000 by cross-program call against 41,000 here, so an order is about 200,000 there and the client should ask for 400,000. A mainnet withdrawal costs Phoenix about what it costs here: 21,531 and 21,683 units in two mainnet transactions read back, against about 24,000.
+**Compute.** Measured in the tests, on an exchange that is nearly empty, and moving by a few hundred units from run to run with the keys: 74,000 units for an order that adds risk with two Jupiter positions to reconcile, of which 31,624 are the program's own; 76,208 for a reduce-only order; 49,469 for a deposit; 70,970 for a withdrawal, measured before it stopped reading the leverage cap over an empty book, which now costs a little less and was not measured again; 11,828 for a sync; between 53,860 and 71,860 to register, which derives two addresses. Phoenix's own share is far higher on mainnet for an order, about 166,000 by cross-program call against 41,000 here, so an order is about 200,000 there and the client should ask for 400,000. A mainnet withdrawal costs Phoenix about what it costs here: 21,531 and 21,683 units in two mainnet transactions read back, against about 24,000.
 
 ### A funded account
 
@@ -152,7 +152,7 @@ On Jupiter the cap bounds this problem. It does not remove it. On Phoenix the bo
 
 ### Proven
 
-**175 Rust tests in seven files, and 83 checks on the replay engine.** All pass on the current build. Two of them, `tests/unmet.rs`, pin the one thing the books are asked to guarantee and do not in its strictest reading, which is set out under [Known limits](#known-limits) as funding counted net between two looks, and one random walk in `tests/accounting.rs` measures it.
+**186 Rust tests in eight files, and 83 checks on the replay engine.** All pass on the current build. Two of them, `tests/unmet.rs`, pin the one thing the books are asked to guarantee and do not in its strictest reading, which is set out under [Known limits](#known-limits) as funding counted net between two looks, and one random walk in `tests/accounting.rs` measures it.
 
 `tests/jupiter.rs` (35), `tests/predict.rs` (31) and `tests/review.rs` (18) run in LiteSVM 0.15.0. They load the built `brake.so` beside the Jupiter Perps and pm-AMM program binaries dumped from mainnet and not modified, with nine mainnet accounts as they stood when fetched: Jupiter's perpetuals, pool, SOL and USDC custodies, their token accounts, the two price accounts, and the USDC mint. The stand-ins in these tests are:
 
@@ -179,7 +179,9 @@ Among the things these show: an account registered through the program owned by 
 
 `tests/review_phoenix.rs` (12) runs in the same harness on the same exchange. It holds the tests of the review of the Phoenix leg, set out under [Review](#review): seven for its findings, now asserting the fixed behaviour, one measuring the true bound of the limit it accepted, and four for attacks it tried that did not work.
 
-`tests/accounting.rs` (46) uses no chain. It drives the program's own `Vault` methods inside a small model that plays the parts the program cannot see (keepers filling, refunding and liquidating, strangers sending tokens in, time passing) and keeps its own record of what was really lost. Eight of the tests are random walks, 22,000 walks and 10.0 million steps in all:
+`tests/review_phoenix_second.rs` (10) runs in the same harness and holds the fifth pass: three findings now asserting the fixed behaviour, two limits pinned with their figures, and five tests of what was tried and held, the re-dating walk among them.
+
+`tests/accounting.rs` (47) uses no chain. It drives the program's own `Vault` methods inside a small model that plays the parts the program cannot see (keepers filling, refunding and liquidating, strangers sending tokens in, time passing) and keeps its own record of what was really lost. Nine of the tests are random walks, 26,000 walks and 12.0 million steps in all:
 
 | Walk | Walks x steps | What is checked |
 |---|---|---|
@@ -191,10 +193,11 @@ Among the things these show: an account registered through the program owned by 
 | Phoenix, watched | 4,000 x 500 | with strangers, liquidators and a funder acting at any step and a sync after every transfer in: real losses within the limit, and everything below |
 | Phoenix, every span | 1,000 x 600 | the same, for the seven days ending at each loss |
 | Phoenix, unwatched | 4,000 x 500 | the same with no sync but the walk's own: real losses within the limit plus what funding hid, and what a stretch hides within its bound |
+| Phoenix, keys | 4,000 x 500 | nobody puts money in but the vault while keys and shares change at any step and a key with no share opens on Jupiter: the purse's two checks |
 
 Every walk also deposits, withdraws (a quarter of the time everything, proceeds not yet settled included), sells and tries to stake while a close is pending, moving the mark through the same method the instructions call. In every walk, no trade is accepted over the limit or inside a lock. The honest walk fails itself unless it saw more than 10,000 accepted trades, 10,000 refusals and 10,000 losses. These walks test the bookkeeping against a model of Jupiter, not against Jupiter. The LiteSVM tests are what tie the model to the venue.
 
-The Phoenix walks trade all three venues under one limit. Their model holds the account as the exchange would: the vault's own collateral, which takes every loss first, and other people's. Around the program's own deposits, orders and withdrawals it has strangers transfer collateral in, sync collateral of another kind, settle funding either way, liquidate all or part of a position at a loss or close it at a gain; it has the exchange queue a withdrawal, charge a fee, and stop being readable and start again; it starts some accounts with a stranger's collateral already in them; it has the funder give, raise and lower the share, replace the key and withdraw at any step; and now and then, in the walks with others in the account, it brings everything home: it closes a position, empties the account once nothing is open, and replaces a key that is down or gives a key with no share one. Without that a written-off or overdrawn account would take no new risk for the rest of the walk. After every step it checks that:
+The Phoenix walks trade all three venues under one limit. Their model holds the account as the exchange would: the vault's own collateral, which takes every loss first, and other people's. Around the program's own deposits, orders and withdrawals it has strangers transfer collateral in, sync collateral of another kind, settle funding either way, liquidate all or part of a position at a loss or close it at a gain; it has the exchange queue a withdrawal, charge a fee, and stop being readable and start again; it starts some accounts with a stranger's collateral already in them; it has the funder give, raise and lower the share, replace the key and withdraw at any step; and now and then, in the walks with others in the account, it brings everything home: it closes a position, empties the account once nothing is open, and replaces a key that is down or, after closing a Jupiter position and selling a bet, gives a key with no share one. Without that a written-off or overdrawn account would take no new risk for the rest of the walk. After every step it checks that:
 
 - what is counted at risk is the slots, the Phoenix reserve and what is held, and no more is reserved than the book holds;
 - the book is never more than the vault's own money really in the account;
@@ -205,13 +208,14 @@ The Phoenix walks trade all three venues under one limit. Their model holds the 
 - the share accrued is exactly the share in force times each rise of the program's mark, the mark is never above what really came home, a share never accrues on more than came home in that instruction, and the vault never holds less than it owes;
 - the share is never lowered and a key with a share never replaced over a position or a book that is not empty, a share never starts over anything of the vault's in Phoenix, and a key is never replaced while it is owed;
 - a second ledger, kept in cash alone, agrees with the model on whose the collateral is; the share accrued and claimed is never more than the share in force of what the vault's own money brought home over what it sent; and the loss booked at Phoenix plus what came back counted is never more than what was staked there;
+- a purse kept from token movements alone: while nobody has put money into the account directly, the second key's pay and what it is owed are never more than its share of every rise in the vault's net cash; and the vault's net cash out to Phoenix in any seven days is within the limit plus what funding hid;
 - no risk is added on Phoenix inside a lock, over a pending request or past the room the limit had.
 
 The watched walk fails itself unless it saw more than 10,000 accepted trades, refusals, losses, liquidations and top-ups, and 500 walks in which a share accrued. Fourteen more tests in the file take the Phoenix book through single cases with every figure written out.
 
 The record these walks keep is the vault's own money, and two things about it are decided by what the chain can show. Inside one call the account's result is one figure. And between two looks a position's funding is one figure too: funding it receives first makes good what its funding took from other people's collateral in that stretch, and only the rest is the vault's.
 
-**An end-to-end run on a local chain.** `pnpm e2e` drives fresh vaults through the SDK against a local validator and the local keeper, in two walks: Jupiter Perps and the pm-AMM, then Phoenix and a funded account. The chain runs `target/deploy/brake.so`, the file the tests load. Recorded on the build with SHA-256 `33b60a42444631265e7e156fcebe90d9bdc119400273d7d433e808b5b66f6ad0`, trimmed. The first walk:
+**An end-to-end run on a local chain.** `pnpm e2e` drives fresh vaults through the SDK against a local validator and the local keeper, in two walks: Jupiter Perps and the pm-AMM, then Phoenix and a funded account. The chain runs `target/deploy/brake.so`, the file the tests load. Recorded on the build with SHA-256 `ff74b942e2f943b9c6805735fe8cb66acbdc4a3e3c7c154f742a6280d76ed8ca`, trimmed. The first walk:
 
 ```
 vault opened: may lose 100.00 USDC in any seven days, leverage up to 50x
@@ -219,11 +223,11 @@ long with 150 USDC of collateral: refused, OverLimit (6003): this would put more
 keeper filled the long
   vault: balance 280.00 | at risk 20.00 | lost 0.00 of 100.00 | room 80.00 | unlocked | request none | perps [20.00] | bets []
 long closed; what the round trip cost is booked as lost
-  vault: balance 299.81 | at risk 0.00 | lost 0.19 of 100.00 | room 99.81 | unlocked | request none | perps [] | bets []
+  vault: balance 299.82 | at risk 0.00 | lost 0.18 of 100.00 | room 99.82 | unlocked | request none | perps [] | bets []
 second long filled: $500 of SOL on 15 USDC
-SOL price moved down 5% to $69.32
+SOL price moved down 5% to $68.59
 long liquidated: its collateral is lost and the vault is locked
-  vault: balance 274.81 | at risk 10.00 | lost 15.19 of 100.00 | room 74.81 | locked 24.0h | request none | perps [] | bets [10.00]
+  vault: balance 274.82 | at risk 10.00 | lost 15.18 of 100.00 | room 74.82 | locked 24.0h | request none | perps [] | bets [10.00]
 new long while locked: refused, Locked (6005): the account is locked; closing is still allowed
 new bet while locked: refused, Locked (6005): the account is locked; closing is still allowed
 bet sold; getting out is never blocked by the lock
@@ -277,7 +281,7 @@ withdrew the 13.55 left in the written-off account: it is plain balance, not pro
   phoenix: collateral 0.00 | book 0.00 | counted at risk 0.00 | no position | active
 
 vault opened with 1000 USDC and the same rules; the owner named a second key and moved 200 of the vault's to Phoenix
-a 20% share for the second key while the vault has money in Phoenix: refused, ShareLocked (6030): a share cannot be started or lowered, nor a key with a share replaced, while the vault has anything in Phoenix
+a 20% share for the second key while the vault has money in Phoenix: refused, ShareLocked (6030): a share cannot be started while the vault has anything at risk, nor lowered, nor a key with a share replaced, while it has anything in Phoenix
 owner brought the 200 home, and the share is accepted: the second key trades Phoenix for 20% of what it brings home, reckoned from nothing
 second key deposited 200 to Phoenix and bought 10 SOL
 SOL at Phoenix set to $160.00: oracle, spline and the maker's orders
@@ -289,7 +293,7 @@ owner withdraws the whole balance: refused, ShareReserved (6032): this would tak
 second key claimed its share: 19.38 USDC paid to its own account
 ```
 
-The stranger in it is a fresh key with SOL for fees and nothing else: no account at Phoenix, no permission from it, no part in the vault. The test trader's 100 shows the carry: the sale lost 131.60 in the account, the vault's own 99.66 took it first and was booked, and the 31.94 the other collateral bore was carried, so the account took no new risk until it was emptied. The 68.06 left was the other trader's, and came home as plain balance that lowers no booked loss. At the write-off the program booked the whole 99.66 at once, though 13.55 came home in the end: of the 100 deposited it booked all 100 (0.34 of fees at the buy, 99.66 at the write-off), where 86.45 was really lost. It cannot do better at that moment. A top-up cannot be told from the vault's own money, so booking only what had gone would let one hide a loss. What it no longer does is book anything twice: the sale of what was left and its withdrawal booked nothing, and the 13.55 stayed counted at risk only while it was in the account. That errs against the trader and never the other way. The run cannot show the written-off account refusing an order as overdrawn, because the 24 hour lock is checked first and a validator's clock cannot be moved; `a_written_off_account_takes_no_new_risk_and_counts_nothing_until_it_is_emptied` in `tests/accounting.rs` shows that rule on the vault's own methods, where there is no lock in the way.
+The stranger in it is a fresh key with SOL for fees and nothing else: no account at Phoenix, no permission from it, no part in the vault. The test trader's 100 shows the carry: the sale lost 131.60 in the account, the vault's own 99.66 took it first and was booked, and the 31.94 the other collateral bore was carried, so the buy and the deposit after it were refused `PhoenixOverdrawn` until the account was emptied. The 68.06 left was the other trader's, and came home as plain balance that lowers no booked loss. At the write-off the program booked the whole 99.66 at once, though 13.55 came home in the end: of the 100 deposited it booked all 100 (0.34 of fees at the buy, 99.66 at the write-off), where 86.45 was really lost. It cannot do better at that moment. A top-up cannot be told from the vault's own money, so booking only what had gone would let one hide a loss. What it no longer does is book anything twice: the sale of what was left and its withdrawal booked nothing, and the 13.55 stayed counted at risk only while it was in the account. That errs against the trader and never the other way. The run cannot show the written-off account refusing an order as overdrawn, because the 24 hour lock is checked first and a validator's clock cannot be moved; `everything_comes_home_in_one_call_whatever_a_stranger_sends_in_first` in `tests/review_phoenix_second.rs` shows the same rule on the binaries with a deposit, `Locked` inside the day and `PhoenixOverdrawn` after it.
 
 ### Not proven
 
@@ -431,7 +435,7 @@ Runs `anchor build --ignore-keys` and copies the IDL into the SDK. The tests loa
 pnpm test
 ```
 
-Runs `cargo test`. Expect `46 passed`, `35 passed`, `31 passed`, `31 passed`, `18 passed`, `12 passed` and `2 passed` for `accounting`, `jupiter`, `phoenix`, `predict`, `review`, `review_phoenix` and `unmet`. Once compiled, the seven took about 40, 40, 49, 29, 19, 21 and under one second in the last recorded run, one file at a time with two build jobs.
+Runs `cargo test`. Expect `47 passed`, `35 passed`, `31 passed`, `31 passed`, `18 passed`, `12 passed`, `10 passed` and `2 passed` for `accounting`, `jupiter`, `phoenix`, `predict`, `review`, `review_phoenix`, `review_phoenix_second` and `unmet`. Once compiled, the eight took about 45, 62, 70, 45, 26, 36, 16 and under one second in the last recorded run, one file at a time.
 
 ```sh
 pnpm test:replay
@@ -506,8 +510,8 @@ programs/brake/src/     the program (Anchor)
   instructions/         vault, rules, perp, bet and phoenix handlers
   jupiter.rs, pmamm.rs, phoenix.rs
                         hand-written calls and account readers for the three venues
-programs/brake/tests/   jupiter.rs, phoenix.rs, predict.rs, review.rs and review_phoenix.rs
-                        (LiteSVM against the binaries),
+programs/brake/tests/   jupiter.rs, phoenix.rs, predict.rs, review.rs, review_phoenix.rs and
+                        review_phoenix_second.rs (LiteSVM against the binaries),
                         accounting.rs (random walks), unmet.rs (the funding gap, pinned),
                         common/ (harness), fixtures/
 sdk/                    TypeScript client: instruction builders, account decoders,
