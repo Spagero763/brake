@@ -1,7 +1,8 @@
-import { SYSVAR_CLOCK_PUBKEY, type AccountInfo, type Connection, type PublicKey } from '@solana/web3.js'
+import { PublicKey, SYSVAR_CLOCK_PUBKEY, type AccountInfo, type Connection } from '@solana/web3.js'
 import {
   JUPITER_ID,
   ORACLE_PROGRAM_ID,
+  PHOENIX_ID,
   PROGRAM_ID,
   SOL,
   USDC,
@@ -9,15 +10,19 @@ import {
   decodeCustody,
   decodePosition,
   decodePrice,
+  decodeTrader,
   decodeVault,
   fetchMarkets,
   liquidationPrice,
   positionAddress,
   tokenAddress,
   vaultAddress,
+  viewPhoenix,
   viewVault,
   type CustodyState,
   type Market,
+  type PhoenixTrader,
+  type PhoenixView,
   type PositionView,
   type Side,
   type Vault,
@@ -44,6 +49,21 @@ export interface Held {
   position: PositionView
 }
 
+/** The vault's account at Phoenix, once it has registered one. */
+export interface Desk {
+  /** Null when the account cannot be read. */
+  trader: PhoenixTrader | null
+  /** The Phoenix leg as the program will see it at its next call. */
+  view: PhoenixView
+}
+
+/** The second key, when the account names one: what it holds to pay fees with, and what it has been paid. */
+export interface Second {
+  key: PublicKey
+  lamports: number
+  usdc: bigint
+}
+
 export interface Snapshot {
   owner: PublicKey
   /** The chain's clock, which is what the program compares against. */
@@ -59,6 +79,8 @@ export interface Snapshot {
   held: Held[]
   /** Whether Jupiter still holds the request the account is waiting on. */
   requestLive: boolean
+  desk: Desk | null
+  second: Second | null
 }
 
 type Account = AccountInfo<Buffer> | null
@@ -88,7 +110,7 @@ function readHeld(vault: Vault, venue: Venue, positions: Account[]): Held[] {
   return held
 }
 
-/** Everything the account page shows about one owner, read in one round trip (two while a request waits). */
+/** Everything the account page shows about one owner, read in two round trips. */
 export async function readSnapshot(connection: Connection, cluster: Cluster, owner: PublicKey): Promise<Snapshot> {
   const vaultKey = vaultAddress(owner)
   const authority = authorityAddress(vaultKey)
@@ -98,26 +120,49 @@ export async function readSnapshot(connection: Connection, cluster: Cluster, own
   if (!clock) throw new Error('the chain did not return its clock')
 
   const now = Number(clock.data.readBigInt64LE(CLOCK_UNIX_TIMESTAMP))
-  const vault = vaultAccount?.owner.equals(PROGRAM_ID) ? decodeVault(vaultKey, vaultAccount.data) : null
+  const first = vaultAccount?.owner.equals(PROGRAM_ID) ? decodeVault(vaultKey, vaultAccount.data) : null
   const venue = cluster.perps ? readVenue(oracle, solCustody, usdcCustody) : null
 
-  const waiting = vault !== null && vault.pending.kind !== 'none'
-  const mint = vault?.mint
-  const second = [tokenAddress(owner, mint), ...(vault ? [vault.token] : []), ...(waiting ? [vault.pending.request] : [])]
-  const [walletToken, vaultToken, request] = await connection.getMultipleAccountsInfo(second)
+  const waiting = first !== null && first.pending.kind !== 'none'
+  const registered = first !== null && !first.phoenix.trader.equals(PublicKey.default)
+  const funded = first !== null && !first.trader.equals(first.owner)
+  const mint = first?.mint
+  // one more round trip, for the accounts this vault turns out to have
+  const asked = {
+    walletToken: tokenAddress(owner, mint),
+    // read again beside its Phoenix account: an order landing between two reads would look like a change from outside
+    vault: first ? vaultKey : undefined,
+    vaultToken: first?.token,
+    request: waiting ? first.pending.request : undefined,
+    trader: registered ? first.phoenix.trader : undefined,
+    second: funded ? first.trader : undefined,
+    secondToken: funded ? tokenAddress(first.trader, mint) : undefined,
+  }
+  const names = (Object.keys(asked) as (keyof typeof asked)[]).filter((name) => asked[name])
+  const found = await connection.getMultipleAccountsInfo(names.map((name) => asked[name]!))
+  const got = (name: keyof typeof asked): Account => (names.includes(name) ? found[names.indexOf(name)] : null)
+
+  const again = got('vault')
+  const vault = again?.owner.equals(PROGRAM_ID) ? decodeVault(vaultKey, again.data) : first
+  const request = got('request')
+  const traderAccount = got('trader')
+  const trader = traderAccount?.owner.equals(PHOENIX_ID) ? decodeTrader(traderAccount.data) : null
+  const phoenix = vault ? viewPhoenix(vault, trader) : null
 
   return {
     owner,
     now,
     lamports: wallet?.lamports ?? 0,
-    walletUsdc: tokenAmount(walletToken),
+    walletUsdc: tokenAmount(got('walletToken')),
     programLive: Boolean(program?.executable),
     vault,
     view: vault ? viewVault(vault, now) : null,
-    balance: vault ? tokenAmount(vaultToken) : 0n,
+    balance: vault ? tokenAmount(got('vaultToken')) : 0n,
     venue,
     held: vault && venue ? readHeld(vault, venue, positions) : [],
     requestLive: Boolean(waiting && request?.owner.equals(JUPITER_ID) && request.data.length > 0),
+    desk: phoenix ? { trader, view: phoenix } : null,
+    second: first && funded ? { key: first.trader, lamports: got('second')?.lamports ?? 0, usdc: tokenAmount(got('secondToken')) } : null,
   }
 }
 

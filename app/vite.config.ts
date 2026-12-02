@@ -79,7 +79,7 @@ export default defineConfig({
     target: 'es2022',
     rolldownOptions: {
       output: {
-        advancedChunks: {
+        codeSplitting: {
           groups: [
             // a group takes what its modules depend on, so the ones every page needs claim theirs before the chain chunk can
             { name: 'react', test: /node_modules[\\/](\.pnpm[\\/])?(react|react-dom|react-router|react-router-dom|scheduler)@/, priority: 3 },

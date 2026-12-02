@@ -21,8 +21,12 @@ export function TwoKeys() {
             </p>
             <p>No instruction can take the vault below what is owed, and either key can send the claim that pays it to the trader key.</p>
             <p>
-              Raising the share is instant. Lowering it is refused while the vault has anything on the exchange. Replacing the trader is refused until nothing is there and nothing
-              is owed.
+              A share starts only while nothing of the vault&apos;s is at risk anywhere, so it is never reckoned on money already out, on Phoenix or on Jupiter. Raising it later is
+              instant. Lowering it, or replacing a trader who has one, is refused while the vault has anything on the exchange, and replacing also waits until the trader is paid.
+            </p>
+            <p>
+              Fund it only through the vault. Money put into the exchange account directly is not the vault&apos;s: the program does not count it, and its losses do not come off the
+              trader&apos;s share.
             </p>
             <p>The share and the gain shown are examples you can move.</p>
           </div>

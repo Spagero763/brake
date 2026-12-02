@@ -1,6 +1,6 @@
 import type { Side } from 'brake-sdk'
 import { motion } from 'motion/react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { openPosition } from '@/chain/actions'
 import { previewTrade, type TradePreview } from '@/chain/preview'
 import type { Refused, Signer } from '@/chain/send'
@@ -8,12 +8,14 @@ import type { Snapshot } from '@/chain/snapshot'
 import type { Account } from '@/chain/useAccount'
 import { clock, leverage, parseAmount, toNumber, usd } from '@/lib/format'
 import { arrive } from '@/lib/motion'
+import { reason } from '@/lib/reasons'
 import { Button } from '@/ui/Button'
 import { Field } from '@/ui/Field'
 import type { GaugeRefusal } from '@/ui/Gauge'
 import { Fault, Refusal } from '@/ui/Refusal'
 import { Roll } from '@/ui/Roll'
 import { Segmented } from '@/ui/Segmented'
+import { Line } from './parts'
 import { useOrder } from './useOrder'
 
 const SIDES = [
@@ -39,15 +41,6 @@ function figures(preview: TradePreview, snapshot: Snapshot): string | undefined 
     default:
       return undefined
   }
-}
-
-function Line({ label, children, lead = false }: { label: string; children: ReactNode; lead?: boolean }) {
-  return (
-    <div className="rule flex items-baseline justify-between gap-6 py-3">
-      <dt className="text-[0.9375rem] text-ink-2">{label}</dt>
-      <dd className={`num text-right ${lead ? 'text-[1.375rem] leading-none' : 'text-[0.9375rem]'}`}>{children}</dd>
-    </div>
-  )
 }
 
 /**
@@ -88,19 +81,25 @@ interface TicketProps {
   signer: Signer
   snapshot: Snapshot
   onConsider(considered: Considered | null): void
+  /** Called with what was sent once the chain has answered, so the gauge can play it. */
+  onStrike(amount: number, refused: boolean): void
 }
 
-/** A new long or short on SOL, judged against the rules before it is sent. */
-export function Ticket({ account, signer, snapshot, onConsider }: TicketProps) {
+/** A new long or short on SOL at Jupiter, judged against the rules before it is sent. */
+export function Ticket({ account, signer, snapshot, onConsider, onStrike }: TicketProps) {
   const [side, setSide] = useState<Side>('long')
   const [sizeText, setSizeText] = useState('')
   const [collateralText, setCollateralText] = useState('')
   const order = useOrder(account, signer)
   const { vault, venue } = snapshot
+  const who = signer.publicKey
 
   const size = parseAmount(sizeText)
   const collateral = parseAmount(collateralText)
-  const preview = size !== null && collateral !== null ? previewTrade(snapshot, side, size, collateral) : null
+  // a second key that trades for a share is kept to Phoenix, which the program checks before anything else
+  const barred = vault !== null && !who.equals(vault.owner) && vault.funded.shareBps > 0
+  const judged = size !== null && collateral !== null ? previewTrade(snapshot, side, size, collateral) : null
+  const preview = judged && barred ? { ...judged, refusal: reason('NotAuthorised') } : judged
   const detail = preview ? figures(preview, snapshot) : undefined
   const amount = preview ? toNumber(preview.uses) : 0
   const refusal = preview?.refusal ?? null
@@ -121,16 +120,20 @@ export function Ticket({ account, signer, snapshot, onConsider }: TicketProps) {
 
   const submit = async () => {
     if (size === null || collateral === null) return
-    if (await order.run(openPosition(vault, side, size, collateral, venue.price))) {
+    const answer = await order.run(openPosition(vault, who, side, size, collateral, venue.price))
+    if (answer !== 'failed') onStrike(toNumber(collateral), answer === 'refused')
+    if (answer === 'landed') {
       setSizeText('')
       setCollateralText('')
     }
   }
 
   return (
-    <div>
+    <section aria-labelledby="jupiter-ticket">
       <div className="flex items-end justify-between gap-6">
-        <h2 className="display text-[clamp(1.75rem,2.6vw,2.5rem)] tracking-[-0.035em]">SOL perpetual</h2>
+        <h2 id="jupiter-ticket" className="display text-[clamp(1.75rem,2.6vw,2.5rem)] tracking-[-0.035em]">
+          SOL perpetual on Jupiter
+        </h2>
         <p className="flex items-baseline gap-2.5 text-sm text-ink-2">
           Price here
           <Roll className="num text-[1.0625rem] text-ink" value={usd(venue.price)} />
@@ -164,6 +167,6 @@ export function Ticket({ account, signer, snapshot, onConsider }: TicketProps) {
       <div className="mt-4">
         <Fault message={order.failed} />
       </div>
-    </div>
+    </section>
   )
 }

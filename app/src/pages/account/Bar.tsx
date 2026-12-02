@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Choice } from '@/chain/choice'
 import { CLUSTERS, type ClusterId } from '@/chain/cluster'
+import { useLocalCopy } from '@/chain/local'
 import { Segmented } from '@/ui/Segmented'
 
 const CHOICES = Object.values(CLUSTERS).map((cluster) => ({ value: cluster.id, label: cluster.name }))
@@ -20,6 +21,7 @@ interface BarProps {
 /** Where the page is pointed. It needs nothing from the chain, so it is there from the first paint. */
 export function Bar({ choice, down = false, children }: BarProps) {
   const { cluster, choose } = choice
+  const local = useLocalCopy()
   return (
     <div className="rule flex flex-col gap-4 border-b border-rule py-4 lg:flex-row lg:items-center lg:justify-between">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -32,7 +34,14 @@ export function Bar({ choice, down = false, children }: BarProps) {
         )}
         {cluster?.id === 'devnet' && (
           <span className="text-sm text-ink-2">
-            {down && 'Not answering. Try again shortly. '}Local needs the local copy running: <Command>pnpm validator</Command>, then <Command>pnpm keeper</Command>.
+            {down && 'Not answering. Try again shortly. '}
+            {local === 'up' ? (
+              'The local copy is running on this machine. Choose Local to open the account.'
+            ) : (
+              <>
+                Local needs the local copy running: <Command>pnpm validator</Command>, then <Command>pnpm keeper</Command>.
+              </>
+            )}
           </span>
         )}
       </div>

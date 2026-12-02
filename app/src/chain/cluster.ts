@@ -11,11 +11,13 @@ export interface Cluster {
   keeper: string | null
   /** Jupiter Perps only exists on mainnet and in the local copy. */
   perps: boolean
+  /** The Phoenix desk needs an exchange whose accounts can be activated, which only the local copy has. */
+  phoenix: boolean
 }
 
 export const CLUSTERS: Record<ClusterId, Cluster> = {
-  local: { id: 'local', name: 'Local', rpc: 'http://127.0.0.1:8799', keeper: 'http://127.0.0.1:8787', perps: true },
-  devnet: { id: 'devnet', name: 'Devnet', rpc: 'https://api.devnet.solana.com', keeper: null, perps: false },
+  local: { id: 'local', name: 'Local', rpc: 'http://127.0.0.1:8799', keeper: 'http://127.0.0.1:8787', perps: true, phoenix: true },
+  devnet: { id: 'devnet', name: 'Devnet', rpc: 'https://api.devnet.solana.com', keeper: null, perps: false, phoenix: false },
 }
 
 export interface ClusterContext {

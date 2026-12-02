@@ -1,3 +1,4 @@
+import type { PublicKey } from '@solana/web3.js'
 import { openBets, type Bet, type Market, type Vault } from 'brake-sdk'
 import { useEffect, useState } from 'react'
 import { buyOutcome, collect, redeemPairs, sellOutcome, writeOff } from '@/chain/actions'
@@ -38,13 +39,14 @@ interface RowProps {
   bet: Bet | undefined
   now: number
   busy: boolean
-  /** Null when there is no account to trade from. */
-  vault: Vault | null
+  /** The account and the key signing for it. Null when there is no account to trade from. */
+  hand: { vault: Vault; who: PublicKey } | null
   stake: bigint | null
   run: ReturnType<typeof useOrder>['run']
+  buy(yes: boolean): void
 }
 
-function Row({ market, bet, now, busy, vault, stake, run }: RowProps) {
+function Row({ market, bet, now, busy, hand, stake, run, buy }: RowProps) {
   const trading = !market.resolved && market.end > now
   // one yes and one no pay a unit back whatever state the market is in
   const pairs = bet ? (bet.yes < bet.no ? bet.yes : bet.no) : 0n
@@ -65,38 +67,38 @@ function Row({ market, bet, now, busy, vault, stake, run }: RowProps) {
         )}
       </p>
       <div className="col-span-2 flex flex-wrap gap-2 empty:hidden lg:col-span-1 lg:min-h-12 lg:justify-end lg:empty:flex">
-        {trading && vault && (
+        {trading && hand && (
           <>
-            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={stake === null} busy={busy} onClick={() => void run(buyOutcome(vault, market, true, stake!))}>
+            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={stake === null} busy={busy} onClick={() => buy(true)}>
               Buy yes
             </Button>
-            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={stake === null} busy={busy} onClick={() => void run(buyOutcome(vault, market, false, stake!))}>
+            <Button look="line" className="flex-1 !px-4 lg:flex-none" disabled={stake === null} busy={busy} onClick={() => buy(false)}>
               Buy no
             </Button>
           </>
         )}
-        {trading && vault && bet && bet.yes > 0n && (
-          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(sellOutcome(vault, market, true, bet.yes))}>
+        {trading && hand && bet && bet.yes > 0n && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(sellOutcome(hand.vault, hand.who, market, true, bet.yes))}>
             Sell yes
           </Button>
         )}
-        {trading && vault && bet && bet.no > 0n && (
-          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(sellOutcome(vault, market, false, bet.no))}>
+        {trading && hand && bet && bet.no > 0n && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(sellOutcome(hand.vault, hand.who, market, false, bet.no))}>
             Sell no
           </Button>
         )}
-        {!market.resolved && vault && pairs > 0n && (
-          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(redeemPairs(vault, market, pairs))}>
+        {!market.resolved && hand && pairs > 0n && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(redeemPairs(hand.vault, hand.who, market, pairs))}>
             Redeem pairs
           </Button>
         )}
-        {!market.resolved && vault && bet && (
-          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(writeOff(vault, market))}>
+        {!market.resolved && hand && bet && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(writeOff(hand.vault, hand.who, market))}>
             Write off
           </Button>
         )}
-        {market.resolved && vault && bet && (
-          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(collect(vault, market))}>
+        {market.resolved && hand && bet && (
+          <Button look="line" className="flex-1 !px-4 lg:flex-none" busy={busy} onClick={() => void run(collect(hand.vault, hand.who, market))}>
             Collect
           </Button>
         )}
@@ -111,15 +113,24 @@ interface MarketsProps {
   snapshot: Snapshot | null
   now: number
   onConsider(considered: Considered | null): void
+  /** Called with a stake once the chain has answered, so the gauge can play it. */
+  onStrike?(amount: number, refused: boolean): void
 }
 
 /** Prediction markets on the pm-AMM. A stake counts against the limit in full, like collateral. */
-export function Markets({ account, signer, snapshot, now, onConsider }: MarketsProps) {
+export function Markets({ account, signer, snapshot, now, onConsider, onStrike }: MarketsProps) {
   const { cluster } = useCluster()
   const [text, setText] = useState('')
   const order = useOrder(account, signer)
   const vault = snapshot?.vault ?? null
+  const hand = vault && signer ? { vault, who: signer.publicKey } : null
   const stake = parseAmount(text)
+
+  const buy = async (market: Market, yes: boolean) => {
+    if (!hand || stake === null) return
+    const answer = await order.run(buyOutcome(hand.vault, hand.who, market, yes, stake))
+    if (answer !== 'failed') onStrike?.(toNumber(stake), answer === 'refused')
+  }
   const refusal = snapshot && stake !== null ? previewStake(snapshot, stake) : null
   const amount = stake === null ? 0 : toNumber(stake)
   const room = snapshot?.view?.room ?? 0n
@@ -171,10 +182,11 @@ export function Markets({ account, signer, snapshot, now, onConsider }: MarketsP
             key={market.address.toBase58()}
             market={market}
             now={now}
-            vault={vault}
+            hand={hand}
             stake={stake}
             busy={order.busy}
             run={order.run}
+            buy={(yes) => void buy(market, yes)}
             bet={bets.find((bet) => bet.market.equals(market.address))}
           />
         ))}

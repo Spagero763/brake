@@ -19,8 +19,10 @@ interface Extra {
 }
 
 export function Button({ look = 'solid', busy = false, className = '', children, disabled, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & Extra) {
+  // a solid button that cannot be pressed reads as a grey slab, so it rests in the outline every other unpressable button has
+  const shown = look === 'solid' && disabled && !busy ? 'line' : look
   return (
-    <button type="button" className={`${BASE} ${LOOKS[look]} ${className}`} disabled={disabled || busy} {...rest}>
+    <button type="button" className={`${BASE} ${LOOKS[shown]} ${className}`} disabled={disabled || busy} {...rest}>
       {busy ? 'Sending' : children}
     </button>
   )

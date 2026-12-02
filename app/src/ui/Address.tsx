@@ -7,15 +7,17 @@ interface AddressProps {
   kind?: 'account' | 'transaction'
   /** What it is, read out in place of the letters. */
   name?: string
+  /** Where it opens, when that is not the mainnet explorer. */
+  href?: string
   className?: string
 }
 
 /** An address is never set out in full on a page. It is a short pill that opens the explorer. */
-export function Address({ value, kind = 'account', name, className = '' }: AddressProps) {
+export function Address({ value, kind = 'account', name, href, className = '' }: AddressProps) {
   const short = shortKey(value)
   return (
     <a
-      href={kind === 'account' ? accountUrl(value) : transactionUrl(value)}
+      href={href ?? (kind === 'account' ? accountUrl(value) : transactionUrl(value))}
       target="_blank"
       rel="noreferrer"
       aria-label={`${name ?? (kind === 'account' ? 'Address' : 'Transaction')} ${short}, opens the explorer`}

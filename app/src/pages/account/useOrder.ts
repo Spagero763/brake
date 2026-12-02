@@ -12,6 +12,9 @@ export interface OrderState {
   failed: string | null
 }
 
+/** How the chain answered: it took the order, a program turned it down, or it never got an answer. */
+export type Answered = 'landed' | 'refused' | 'failed'
+
 const IDLE: OrderState = { busy: false, refused: null, failed: null }
 
 /** Sends orders for one part of the page and keeps what the chain answered. */
@@ -20,20 +23,22 @@ export function useOrder(account: Account, signer: Signer | null) {
   const [state, setState] = useState<OrderState>(IDLE)
 
   const run = useCallback(
-    async (order: Order): Promise<boolean> => {
-      if (!signer) return false
+    async (order: Order): Promise<Answered> => {
+      if (!signer) return 'failed'
       setState({ ...IDLE, busy: true })
       try {
         await send(connection, signer, order.ixs, order.units)
         setState(IDLE)
         account.refresh()
-        return true
+        return 'landed'
       } catch (e) {
         if (e instanceof Refused) {
           setState({ ...IDLE, refused: e })
           account.note(`${e.by} refused a request: ${e.message}. Nothing moved.`, 'signal')
-        } else setState({ ...IDLE, failed: (e as Error).message })
-        return false
+          return 'refused'
+        }
+        setState({ ...IDLE, failed: (e as Error).message })
+        return 'failed'
       }
     },
     [account, connection, signer],

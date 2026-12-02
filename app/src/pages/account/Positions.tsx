@@ -126,7 +126,7 @@ export function Positions({ account, signer, vault, venue, held, now }: Position
     <section aria-labelledby="positions">
       <div className="flex items-baseline justify-between pb-4">
         <h2 id="positions" className="head">
-          Positions
+          Jupiter positions
         </h2>
         <AnimatePresence>
           {outcome && (
@@ -138,12 +138,19 @@ export function Positions({ account, signer, vault, venue, held, now }: Position
       </div>
       <ul>
         <AnimatePresence initial={false}>
-          {waiting && <Request key="request" vault={vault} now={now} busy={order.busy} onCancel={() => void order.run(cancel(vault))} />}
+          {waiting && <Request key="request" vault={vault} now={now} busy={order.busy} onCancel={() => void order.run(cancel(vault, signer.publicKey))} />}
           {held.map((h) => (
-            <Position key={h.side} held={h} price={venue.price} waiting={waiting} busy={order.busy} onClose={() => void order.run(closePosition(vault, h.position.address, h.side, venue.price))} />
+            <Position
+              key={h.side}
+              held={h}
+              price={venue.price}
+              waiting={waiting}
+              busy={order.busy}
+              onClose={() => void order.run(closePosition(vault, signer.publicKey, h.position.address, h.side, venue.price))}
+            />
           ))}
         </AnimatePresence>
-        {!waiting && held.length === 0 && <li className="rule py-5 text-[0.9375rem] text-ink-2">Nothing open. Nothing is at risk in perps.</li>}
+        {!waiting && held.length === 0 && <li className="rule py-5 text-[0.9375rem] text-ink-2">Nothing open at Jupiter. Nothing is at risk there.</li>}
       </ul>
       <div className="rule flex flex-col gap-3 pt-4 empty:hidden">
         <Answer order={order} />

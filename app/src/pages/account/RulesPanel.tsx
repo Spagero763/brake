@@ -4,14 +4,18 @@ import { changeRules } from '@/chain/actions'
 import type { Signer } from '@/chain/send'
 import type { Account } from '@/chain/useAccount'
 import { clock, leverage, parseAmount, toNumber, usd } from '@/lib/format'
+import { reason } from '@/lib/reasons'
 import { Button } from '@/ui/Button'
 import { Field } from '@/ui/Field'
+import { Refusal } from '@/ui/Refusal'
 import { Roll } from '@/ui/Roll'
 import { Tape } from '@/ui/Tape'
 import { Answer } from './Answer'
 import { useOrder } from './useOrder'
 
 const times = (rules: Rules) => rules.maxLeverageBps / LEVERAGE_ONE
+
+const NOT_OWNER = reason('NotAuthorised')
 
 /** What the program will do with the rules asked for: apply them now, or make them wait. */
 function effect(wanted: Rules, current: Rules, queued: boolean): string {
@@ -37,6 +41,8 @@ export function RulesPanel({ account, signer, vault, view }: RulesPanelProps) {
   const [cap, setCap] = useState('')
   const order = useOrder(account, signer)
   const { rules, queued } = view
+  // a rule change signed by the second key is sent as it is, for the program to refuse
+  const barred = !signer.publicKey.equals(vault.owner)
 
   const weeklyLoss = parseAmount(limit)
   const capTimes = Number(cap)
@@ -50,7 +56,7 @@ export function RulesPanel({ account, signer, vault, view }: RulesPanelProps) {
   }
 
   const set = async (next: Rules) => {
-    if (await order.run(changeRules(vault, next))) setEditing(false)
+    if ((await order.run(changeRules(vault, signer.publicKey, next))) === 'landed') setEditing(false)
   }
 
   return (
@@ -66,12 +72,17 @@ export function RulesPanel({ account, signer, vault, view }: RulesPanelProps) {
 
       {editing ? (
         <div className="mt-3 flex flex-col gap-5">
-          <Field label="Weekly limit" unit="USDC" value={limit} onChange={setLimit} />
-          <Field label="Leverage cap" unit="x" value={cap} onChange={setCap} />
+          <Field label="Weekly limit" unit="USDC" value={limit} onChange={(next) => { setLimit(next); order.clear() }} />
+          <Field label="Leverage cap" unit="x" value={cap} onChange={(next) => { setCap(next); order.clear() }} />
           <p className="text-[0.9375rem] leading-snug">{wanted ? effect(wanted, rules, queued !== null) : 'A limit above zero and a cap of at least 1x.'}</p>
           <Button look="line" disabled={!wanted} busy={order.busy} onClick={() => wanted && void set(wanted)}>
-            Set the rules
+            {barred ? 'Send it anyway' : 'Set the rules'}
           </Button>
+          {barred && !order.refused && (
+            <Refusal verdict="Would be refused" by="Brake" name={NOT_OWNER.name} code={NOT_OWNER.code} message={NOT_OWNER.message}>
+              Only the owner sets the rules. The second key trades inside them.
+            </Refusal>
+          )}
         </div>
       ) : (
         <dl className="mt-3">
@@ -106,7 +117,7 @@ export function RulesPanel({ account, signer, vault, view }: RulesPanelProps) {
       )}
 
       <div className="mt-4 flex flex-col gap-3">
-        <Answer order={order} />
+        <Answer order={order}>{order.refused?.name === 'NotAuthorised' ? 'Nothing moved. Only the owner sets the rules.' : 'Nothing moved.'}</Answer>
       </div>
     </section>
   )

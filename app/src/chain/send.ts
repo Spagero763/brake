@@ -1,5 +1,5 @@
 import { ComputeBudgetProgram, TransactionMessage, VersionedTransaction, type Connection, type PublicKey, type TransactionError, type TransactionInstruction } from '@solana/web3.js'
-import { JUPITER_ID, PMAMM_ID, PROGRAM_ID, programError } from 'brake-sdk'
+import { JUPITER_ID, PHOENIX_ID, PMAMM_ID, PROGRAM_ID, programError } from 'brake-sdk'
 
 export interface Signer {
   publicKey: PublicKey
@@ -38,6 +38,12 @@ function refusal(error: TransactionError, logs: string[]): Refused {
 
   const known = code !== null && program === PROGRAM_ID.toBase58() ? programError(code) : null
   if (known) return new Refused(by, known.name, code, known.message)
+
+  // a refusal by Phoenix comes up through the program that called it, and Phoenix says why in its own log
+  if (logs.some((line) => line.startsWith(`Program ${PHOENIX_ID.toBase58()} failed`))) {
+    const said = logs.map((line) => /^Program log: (\w+): (.*)/.exec(line)).filter(Boolean).pop()
+    return new Refused('Phoenix', said ? said[1] : 'Refused', code, said ? said[2].replace(/\.$/, '') : `error ${code}`)
+  }
 
   const insufficient = logs.some((line) => line.includes('insufficient funds') || line.includes('insufficient lamports'))
   if (insufficient) return new Refused(by, 'InsufficientFunds', code, 'the paying account does not hold enough')

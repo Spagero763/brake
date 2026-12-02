@@ -34,6 +34,50 @@ function sideOf(vault: Vault, slot: number): string {
 
 const times = (bps: number) => `${bps / LEVERAGE_ONE}x`
 
+/** Base lots on the local exchange are hundredths of a coin. */
+const coins = (lots: bigint) => (Number(lots < 0n ? -lots : lots) / 100).toFixed(2)
+
+/**
+ * What changed at Phoenix between two reads, by the program's own books. True when anything
+ * did, so that the lines written for Jupiter do not claim the same change.
+ */
+function phoenixLines(before: Snapshot, after: Snapshot, lostMore: bigint, say: (text: string, tone?: Tone) => void): boolean {
+  const was = before.vault!.phoenix
+  const now = after.vault!.phoenix
+  if (!after.desk) return false
+  if (!before.desk) {
+    say('Registered on Phoenix. The account there is frozen until Phoenix activates it.')
+    return true
+  }
+  if (after.desk.view.activated && !before.desk.view.activated) say('Activated on Phoenix. Money can move there now.')
+
+  const base = (p: typeof now) => p.positions.reduce((sum, position) => sum + position.base, 0n)
+  const [held, holds] = [base(was), base(now)]
+  const same = now.reserved === was.reserved && now.book === was.book && now.held === was.held && holds === held
+  if (same) return false
+
+  const wrote = after.vault!.lockedUntil > before.vault!.lockedUntil && now.reserved === 0n && now.book === 0n
+  if (wrote) {
+    say(`The Phoenix position was changed from outside the program. ${usd(lostMore)} is written off as lost.`, 'signal')
+    if (now.held > 0n) say(`${usd(now.held)} is still in the Phoenix account. It counts as at risk until it is brought home.`, 'risk')
+    return true
+  }
+
+  const came = after.balance - before.balance
+  if (holds !== held) {
+    const size = holds - held
+    const side = holds === 0n ? 'The position is closed.' : `${coins(holds)} SOL ${holds > 0n ? 'long' : 'short'} is open.`
+    say(`${size > 0n ? 'Bought' : 'Sold'} ${coins(size)} SOL on Phoenix. ${side}`, holds === 0n ? 'plain' : 'risk')
+  } else if (came < 0n && now.reserved > was.reserved) {
+    say(`${usd(-came)} moved to Phoenix. It counts against the limit from this moment.`, 'risk')
+  } else if (came > 0n) {
+    say(`${usd(came)} came home from Phoenix.${lostMore > 0n ? ` ${usd(lostMore)} did not, and is booked as lost.` : ''}`)
+  } else if (lostMore > 0n) {
+    say(`${usd(lostMore)} of what was at Phoenix is booked as lost.`, 'signal')
+  }
+  return true
+}
+
 /**
  * What changed between two reads of the same account, as sentences. The
  * account is the only source: nothing here is remembered from what was sent.
@@ -53,7 +97,9 @@ export function diff(before: Snapshot, after: Snapshot, markets: Market[] = []):
     const lostMore = after.view.lost - before.view.lost
     const requested = was.pending.kind === 'none' && now.pending.kind !== 'none'
     const answered = was.pending.kind !== 'none' && now.pending.kind === 'none'
-    const quiet = !requested && !answered && now.atRisk === was.atRisk && lostMore === 0n
+    const atPhoenix = phoenixLines(before, after, lostMore, say)
+    const paid = was.funded.owed > now.funded.owed
+    const quiet = !requested && !answered && !atPhoenix && !paid && now.atRisk === was.atRisk && lostMore === 0n
 
     if (quiet && after.balance > before.balance) say(`${usd(after.balance - before.balance)} deposited.`)
     if (quiet && after.balance < before.balance) say(`${usd(before.balance - after.balance)} withdrawn.`)
@@ -78,7 +124,7 @@ export function diff(before: Snapshot, after: Snapshot, markets: Market[] = []):
     }
 
     const closing = answered && was.pending.kind === 'close'
-    if (lostMore > 0n && !closing && openBets(was).length === openBets(now).length) say(`Liquidated. ${usd(lostMore)} is lost.`, 'signal')
+    if (lostMore > 0n && !closing && !atPhoenix && openBets(was).length === openBets(now).length) say(`Liquidated. ${usd(lostMore)} is lost.`, 'signal')
 
     if (now.lockedUntil > was.lockedUntil) {
       say(`Locked for ${span(now.lockedUntil - after.now)}. New trades are refused; closing still works.`, 'signal')
@@ -102,8 +148,13 @@ export function diff(before: Snapshot, after: Snapshot, markets: Market[] = []):
     }
 
     if (!now.trader.equals(was.trader)) {
-      say(now.trader.equals(now.owner) ? 'Second key removed.' : 'Second key set. It can trade perps and nothing else.')
+      say(now.trader.equals(now.owner) ? 'Second key removed.' : 'Second key set. It can trade, and it cannot withdraw or change a rule.')
     }
+    if (now.funded.shareBps !== was.funded.shareBps && now.funded.shareBps > 0) {
+      say(`The second key now trades Phoenix for ${now.funded.shareBps / 100}% of the gains it brings home.`)
+    }
+    if (now.funded.owed > was.funded.owed) say(`${usd(now.funded.owed - was.funded.owed)} is owed to the second key: its share of the gain that came home.`)
+    if (paid) say(`${usd(was.funded.owed - now.funded.owed)} paid to the second key. Its share is settled.`)
 
     for (const bet of openBets(now)) {
       const prior = was.bets[bet.slot]

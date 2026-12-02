@@ -12,6 +12,7 @@ import { Create } from './Create'
 import { Desk } from './Desk'
 import { Enter } from './Enter'
 import { Markets } from './Markets'
+import { Elsewhere } from './phoenix/Elsewhere'
 import { Signer } from './Signer'
 import { Standby } from './Standby'
 
@@ -32,32 +33,33 @@ export default function Live({ cluster, choice }: { cluster: Cluster; choice: Ch
 
 function Page({ choice }: { choice: Choice }) {
   const { cluster } = useCluster()
-  const { signer } = useSession()
-  const account = useAccount(signer?.publicKey ?? null)
+  const { owner, second, role } = useSession()
+  const account = useAccount(owner?.publicKey ?? null)
   const now = useChainNow(account.snapshot)
   const { snapshot, deployed } = account
-  const open = signer !== null && snapshot?.vault
+  const vault = owner !== null ? (snapshot?.vault ?? null) : null
+  // the second key signs only for an account that names it
+  const named = second !== null && vault !== null && vault.trader.equals(second.publicKey)
+  const signer = role === 'second' && named ? second : owner
   const down = account.down !== null
-  const read = deployed !== null && (signer === null || snapshot !== null)
+  const read = deployed !== null && (owner === null || snapshot !== null)
 
   return (
     <>
       <Bar choice={choice} down={down}>
-        {signer && <Signer account={account} signer={signer} />}
+        {signer && <Signer account={account} signer={signer} named={named} />}
       </Bar>
-      {open ? (
-        <Desk account={account} signer={signer} snapshot={snapshot} vault={open} now={now} />
+      {vault && signer && snapshot ? (
+        <Desk account={account} signer={signer} snapshot={snapshot} vault={vault} now={now} />
       ) : (
         <>
           {!read && <Standby cluster={cluster} ready down={down} />}
           {read && !deployed && <Absent cluster={cluster} markets={account.markets.length > 0} />}
-          {read && deployed && !signer && <Enter />}
-          {read && deployed && signer && <Create account={account} signer={signer} />}
-          {read && deployed && !cluster.perps && (
+          {read && deployed && !owner && <Enter />}
+          {read && deployed && owner && <Create account={account} signer={owner} />}
+          {read && !cluster.phoenix && (
             <div className="rule py-6">
-              <p className="max-w-[40rem] leading-relaxed text-ink-2">
-                Perps are not available on {cluster.name}: Jupiter Perps runs on mainnet only, and this page reaches it through the local copy.
-              </p>
+              <Elsewhere />
             </div>
           )}
           {account.markets.length > 0 && (
