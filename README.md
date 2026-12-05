@@ -418,8 +418,10 @@ Dumps the Jupiter Perps, pm-AMM, token metadata, Phoenix perps and Ember program
 | `jupiter/perps.so` | 2,586,336 | `3f3e98031af3e52cd970b7095d9d705c35029f676e4976bca996ca403bc55bd1` |
 | `predict/pm_amm.so` | 1,513,032 | `cd12a8a7ec8a5b4e4654a17464b730086a31c864d5901ae5be43d63bb0b3a457` |
 | `predict/token_metadata.so` | 707,448 | `99ee61a5159e15a359b01298b52c9f9f912eb19e47bdfe83987c16de52a4b1ff` |
-| `phoenix/eternal.so` | 3,398,920 | `1e4e46af555c83e51cf97a61ce7f62a055e9cf01e6a9f9b023811913d2e0cc31` |
+| `phoenix/eternal.so` | 3,418,784 | `3cc6cb9a75e71389c553397c1c28ac25ce6c9d9458aff6ac218a09a8caa3aa34` |
 | `phoenix/ember.so` | 66,624 | `1bafaf00502564a5dd86325e4cfaece61847d2aaea03d58241bcc0dae4f333f6` |
+
+Phoenix upgraded its engine after this was first built (last deployed in slot 476,706,611). The table names the upgraded binary, and all 186 tests pass on it as they did on the one before, `1e4e46af555c83e51cf97a61ce7f62a055e9cf01e6a9f9b023811913d2e0cc31`, 3,398,920 bytes.
 
 If yours differ, the program has been upgraded since, and that is exactly the dependence described above. The binaries are not committed. The nine Jupiter account files and `manifest.txt` are, and the recorded results are against that snapshot, so the command leaves it alone. `ACCOUNTS=1 pnpm fixtures` fetches the accounts as they stand today instead; `git checkout programs/brake/tests/fixtures/jupiter` puts the snapshot back.
 
